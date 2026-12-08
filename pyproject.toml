@@ -1,6 +1,6 @@
 [project]
 name = "game-pal"
-version = "0.1.0"
+version = "0.1.1"
 description = "Compañero de juego con IA: mira la pantalla, te escucha y te aconseja. Local, privado y para cualquier juego."
 readme = "README.md"
 license = "MIT"

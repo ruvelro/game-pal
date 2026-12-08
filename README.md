@@ -46,7 +46,7 @@ Los instaladores aún no llevan firma de código de Apple ni de Microsoft:
 Para comprobar que una descarga es la publicada aquí, usa `SHA256SUMS.txt` o la atestación de procedencia:
 
 ```bash
-gh attestation verify game-pal-0.1.0-macos-arm64.dmg --repo ruvelro/game-pal
+gh attestation verify game-pal-0.1.1-macos-arm64.dmg --repo ruvelro/game-pal
 ```
 
 ## Estado

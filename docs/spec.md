@@ -390,7 +390,7 @@ game-pal/
 | M6 · Abrir ✅ | Proveedores nube, modo híbrido, panel de actividad, claves en almacén del sistema, Stardew Valley |
 | M7 · Pulir ✅ | Asistente de primer uso, catálogo de modelos, instaladores, firmas, docs de creación de perfiles, v0.1 |
 
-La versión 0.1.0 está etiquetada (12 de octubre de 2026) y sus instaladores esperan en un borrador de versión. Lo que sigue:
+La versión 0.1.0 se publicó como versión preliminar el 12 de octubre de 2026, con sus instaladores. La 0.1.1 reúne los arreglos de voz, el chat sobre el juego y el modelo en otro equipo. Lo que sigue:
 
 | Hito | Contenido |
 | --- | --- |
