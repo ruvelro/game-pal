@@ -1,9 +1,13 @@
 # Cambios
 
-## Sin publicar
+## 0.1.1
 
 ### Para jugar
 
+- La frase clave ya no se activa con frases parecidas: «Hey man» no vale por «hey pal», ni «Tu compañero de clase» o «Mi compañero está aquí» por «oye compañero».
+- Con push-to-talk se pueden grabar hasta 60 s: antes, pasados 15 s, solo se transcribía lo dicho a partir de ahí. Si la tecla se queda pulsada, al llegar al límite se pregunta lo grabado.
+- Una pregunta nunca se queda sin cerrar: si algo falla antes de empezar a responder, se muestra el error en vez de quedarse esperando.
+- El asistente de inicio ya no cambia la dirección del servidor que has escrito a mano por la detectada.
 - Conversación seguida: tras responder, sigue escuchando unos segundos sin frase clave (más si acaba preguntando), y lo que digas lleva la conversación anterior. Se ajusta en Voz › «follow_up_seconds».
 - Al reconocer el juego lo dice sobre él («He reconocido Stardew Valley. Para preguntarme, di «oye compañero»…»).
 - «Oye compañero» con una pausa en medio ya no se pierde, y lo que casi era la frase clave queda en el registro.
@@ -35,6 +39,10 @@
 
 - En macOS, game-pal pide al arrancar los permisos que necesita (Grabación de pantalla, Monitorización de entrada para los atajos y, con la voz, el micrófono). Los atajos se activan solos en cuanto se concede el permiso del teclado.
 - En Windows avisa si el micrófono está bloqueado y abre su panel.
+
+### Por dentro
+
+- Dependencias al día con los arreglos de seguridad publicados (pillow, pypdf, certifi, filelock, lxml-html-clean, opentelemetry-api) y PyAV 19.0.2, que corrige una corrupción de memoria al decodificar audio.
 
 ## 0.1.0
 
