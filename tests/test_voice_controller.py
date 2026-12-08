@@ -67,12 +67,11 @@ async def feed(controller: VoiceController, queue: asyncio.Queue[Audio], chunks:
     task = asyncio.create_task(controller.run())
     for chunk in chunks:
         await queue.put(chunk)
-        # Deja correr al transcriptor, como pasaría con audio en tiempo real.
-        await asyncio.sleep(0.001)
-    await asyncio.sleep(0.05)
-    # Hasta que se transcriba lo encolado: cancelar `run` corta también la transcripción, y en Windows x64 la
-    # de otro hilo podía tardar más de los 50 ms de antes.
-    await asyncio.wait_for(controller.drained(), EXPECT_S)
+        # El audio llega aquí mucho más deprisa que en tiempo real, y la transcripción va en otro hilo: sin
+        # esperarla tras cada frame, el orden dependía de lo rápido que fuera ese hilo (fallaba en Windows x64).
+        while not queue.empty():  # noqa: ASYNC110 (la cola del micrófono no avisa de que se ha leído)
+            await asyncio.sleep(0)
+        await asyncio.wait_for(controller.drained(), EXPECT_S)
     task.cancel()
 
 
