@@ -1,6 +1,6 @@
 # game-pal · Fase 2: cualquier juego
 
-24 de diciembre de 2026 · Estado: **propuesta, pendiente de aprobación**. Nada de lo que aquí se describe está construido salvo lo que se indica en «Lo que ya cambia en esta rama».
+24 de diciembre de 2026 · Estado: **plan aprobado** con las recomendaciones de la sección 4. Cada hito se construye en su propia rama; lo que aquí se describe no existe hasta que su hito entra en `main`.
 
 ## 1. Objetivo
 
@@ -160,11 +160,11 @@ Siguen existiendo y siguen siendo lo que da las mejores respuestas, pero **viven
 
 La regla que resume la fase: **en `gamepal/` y en `ui/src/` no aparece el nombre ni el vocabulario de ningún juego**, y una prueba lo comprueba.
 
-## 4. Decisiones abiertas
+## 4. Decisiones
 
-Cada una con la recomendación. Las marcadas con ★ condicionan el primer hito.
+El 24 de diciembre de 2026 se aprobaron todas con su recomendación. Las marcadas con ★ condicionan el primer hito.
 
-1. ★ **Numeración de hitos.** `docs/spec.md` §10 ya usa M8–M12 para otras cosas (Acertar, Distribuir, Más juegos, Recordar la partida, Compartir). *Recomendación:* que «cualquier juego» ocupe M8–M13 como se propone abajo; «Acertar» se reparte entre M10 y M12, «Más juegos» y el catálogo de «Compartir» quedan absorbidos, y Distribuir, Recordar la partida y el panel remoto pasan a M14–M16. La spec se actualiza al aprobar este plan.
+1. ★ **Numeración de hitos.** `docs/spec.md` §10 ya usa M8–M12 para otras cosas (Acertar, Distribuir, Más juegos, Recordar la partida, Compartir). *Recomendación:* que «cualquier juego» ocupe M8–M13 como se propone abajo; «Acertar» se reparte entre M10 y M12, «Más juegos» y el catálogo de «Compartir» quedan absorbidos, y Distribuir, Recordar la partida y el panel remoto pasan a M14–M16. La spec ya lo recoge en su §10.
 2. ★ **Juego y perfil como cosas distintas**, con conocimiento y memoria por juego. *Recomendación:* sí; es lo que hace útil el nivel 0 y evita mezclar juegos. Lo ya guardado como genérico se conserva como «sin clasificar».
 3. ★ **Captura automática de una ventana no identificada.** *Recomendación:* automática solo si el juego se identifica por un perfil o por la biblioteca de un lanzador; si es por heurística, preguntar una vez y recordarlo.
 4. ★ **Qué lanzadores entran primero.** *Recomendación:* Steam en los tres sistemas en M8; Epic, GOG, Heroic y Lutris en M11; el resto a demanda.
