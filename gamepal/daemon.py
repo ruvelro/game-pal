@@ -40,7 +40,7 @@ from gamepal.perception.vocabulary import Entry, Vocabulary, VocabularySource, b
 from gamepal.perception.watcher import ScreenWatcher, Target
 from gamepal.permissions import Need, needed
 from gamepal.permissions import state as permission_state
-from gamepal.profiles import LoadedProfile, ProfileError, ProfileStore
+from gamepal.profiles import GENERIC_PROFILE_ID, LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import ImagePart, Message, Provider, ProviderError, create_provider
 from gamepal.providers.hub import ProviderHub, model_for, stays_home
 from gamepal.reference import Reference, Today
@@ -315,7 +315,7 @@ class Daemon:
             how = f" Para preguntarme, {' o '.join(ways)}." if ways else ""
         else:
             how = f" To ask me, {' or '.join(ways)}." if ways else ""
-        if loaded.profile.id == "generic":
+        if loaded.profile.id == GENERIC_PROFILE_ID:
             label = window.title or window.process or ("el juego" if spanish else "the game")
             text = (
                 f"Estoy mirando «{label}». No tengo un perfil para este juego, pero leo la pantalla.{how}"

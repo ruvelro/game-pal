@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from gamepal.profiles.model import GENERIC_PROFILE_ID
 from gamepal.texts import tr
 
 OcrBackendName = Literal["rapidocr", "apple-vision", "windows-ocr", "none"]
@@ -275,7 +276,7 @@ class AppConfig(_Model):
     setup_completed: bool = False
     # Nivel de hardware elegido en el asistente (0-3). Vacío: sin elegir.
     hardware_tier: int | None = Field(default=None, ge=0, le=3)
-    profile: str = "generic"
+    profile: str = GENERIC_PROFILE_ID
     # Cambia solo al perfil del juego que esté abierto. Elegir un perfil a mano lo desactiva.
     auto_detect_game: bool = True
     # Ventana elegida a mano cuando el perfil no identifica el juego.

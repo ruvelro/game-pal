@@ -274,7 +274,7 @@ knowledge:
       language: en
 ```
 
-Cada fila de una tabla lleva `names` (por idioma) y los datos. Las de cultivos admiten `seasons`, `growth_days`, `regrow_days`, `growth_days_irrigated`, `trellis`, `sell_price` y `seed` (con `names` y `prices` por tienda). Con `keywords`, una pregunta que hable del tema («¿qué planto?») trae las filas de la estación en curso aunque no se nombre ninguna; con `events`, las tiendas de un solo día (un festival) dicen si ya pasaron, y la semilla que solo se vendía allí se marca como que ahora no se vende. Si la pregunta no nombra ningún cultivo, solo van los que aún se pueden cosechar.
+Cada fila de una tabla lleva `names` (por idioma) y los datos. Las de cultivos admiten `seasons`, `growth_days`, `regrow_days`, `growth_days_irrigated`, `trellis`, `sell_price` y `seed` (con `names` y `prices` por tienda). Los precios de `seed.prices` van por tienda, y la tabla dice cómo se llama cada una en `places` (`traveling_cart: {es: carrito ambulante, en: Traveling Cart}`). Con `keywords`, una pregunta que hable del tema («¿qué planto?») trae las filas de la estación en curso aunque no se nombre ninguna; con `events`, las tiendas de un solo día (un festival) dicen si ya pasaron, y la semilla que solo se vendía allí se marca como que ahora no se vende. Si la pregunta no nombra ningún cultivo, solo van los que aún se pueden cosechar.
 
 Las tablas de Stardew Valley se generan desde la wiki oficial con `uv run python scripts/stardew_reference.py`: no se escriben a mano.
 
