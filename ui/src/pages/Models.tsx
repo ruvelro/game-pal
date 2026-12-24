@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, isRemote, type AppConfig, type LocalServer } from "../api";
+import { api, isRemote, validKey, type AppConfig, type LocalServer } from "../api";
 import { EnginePanel, useEngine } from "../components/Engine";
 import { ConnectionTest, ServerKey } from "../components/ConnectionTest";
-import { Advanced, Card, Field, PageHeader, SaveStatus } from "../components/ui";
+import { Advanced, Card, Field, LoadError, PageHeader, SaveStatus, radioKeys } from "../components/ui";
 import { t, type Key } from "../i18n";
 import { useConfig, type LiveState } from "../store";
 
@@ -119,13 +119,14 @@ function CloudCard({
       <Field label={t("models.key")} hint={t("models.key.hint")}>
         <div className="row">
           <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-…" />
-          <button onClick={() => void saveKey()} disabled={key.trim().length < 8}>
+          <button onClick={() => void saveKey()} disabled={!validKey(key)}>
             {t("common.save")}
           </button>
           {configured && (
             <button onClick={() => void api.del(`/api/providers/${id}/key`).then(onKey)}>{t("kn.remove")}</button>
           )}
         </div>
+        {key.trim().length >= 8 && !validKey(key) && <span className="error-text small">{t("models.key.invalid")}</span>}
       </Field>
       {configured && (
         <>
@@ -222,19 +223,32 @@ interface Thinking {
 }
 
 /** Largo de las respuestas y razonamiento: cuánto escribe y cuánto piensa el modelo. */
-function GenerationCard({ config, setConfig }: { config: AppConfig; setConfig: (c: AppConfig) => void }) {
+function GenerationCard({
+  config,
+  setConfig,
+  saved,
+}: {
+  config: AppConfig;
+  setConfig: (c: AppConfig) => void;
+  saved: boolean;
+}) {
   const generation = config.generation;
   const update = (patch: Partial<typeof generation>) =>
     setConfig({ ...config, generation: { ...generation, ...patch } });
   const [thinking, setThinking] = useState<Thinking | null>(null);
   const routed = `${config.routing.reasoning.provider}:${config.provider.model}`;
+  useEffect(() => setThinking(null), [routed]);
+  // El servidor contesta sobre el modelo ya guardado: se pregunta al cargar y tras cada guardado, no al teclear.
   useEffect(() => {
-    setThinking(null);
+    let stale = false;
     api
       .get<Thinking>("/api/provider/thinking")
-      .then(setThinking)
+      .then((data) => !stale && setThinking(data))
       .catch(() => undefined);
-  }, [routed]);
+    return () => {
+      stale = true;
+    };
+  }, [saved]);
 
   // Un valor a mano en config.yaml también se muestra, aunque no sea uno de los habituales.
   const lengths = LENGTHS.some(([n]) => n === generation.answer_tokens)
@@ -337,9 +351,13 @@ export function Models({ live }: { live: LiveState }) {
   }, []);
   useEffect(discover, [discover]);
 
-  if (!config) return null;
+  if (!config) return <LoadError error={error} />;
   const provider = config.provider;
   const updateLocal = (patch: Partial<typeof provider>) => setConfig({ ...config, provider: { ...provider, ...patch } });
+  // Los modelos son de cada motor: se vacían al cambiar de uno a otro, no al pulsar el que ya está elegido.
+  const changeKind = (kind: typeof provider.kind) => {
+    if (provider.kind !== kind) updateLocal({ kind, model: "", fast_model: "", vision_model: "" });
+  };
   const current = servers?.find((server) => server.url === provider.base_url.replace(/\/+$/, ""));
   const shownModels = localModels ?? current?.models;
   const chooseServer = (server: LocalServer) => {
@@ -475,12 +493,12 @@ export function Models({ live }: { live: LiveState }) {
       </Card>
 
       <Card title={t("models.local.title")}>
-        <div className="row wrap" role="radiogroup" aria-label={t("models.local.title")}>
+        <div className="row wrap" role="radiogroup" aria-label={t("models.local.title")} onKeyDown={radioKeys}>
           <button
             role="radio"
             aria-checked={provider.kind === "managed"}
             className={provider.kind === "managed" ? "chip active" : "chip"}
-            onClick={() => updateLocal({ kind: "managed", model: "", fast_model: "", vision_model: "" })}
+            onClick={() => changeKind("managed")}
           >
             {t("engine.kind.managed")}
           </button>
@@ -488,7 +506,7 @@ export function Models({ live }: { live: LiveState }) {
             role="radio"
             aria-checked={provider.kind === "local-openai"}
             className={provider.kind === "local-openai" ? "chip active" : "chip"}
-            onClick={() => updateLocal({ kind: "local-openai", model: "", fast_model: "", vision_model: "" })}
+            onClick={() => changeKind("local-openai")}
           >
             {t("engine.kind.external")}
           </button>
@@ -570,7 +588,7 @@ export function Models({ live }: { live: LiveState }) {
         )}
       </Card>
 
-      <GenerationCard config={config} setConfig={setConfig} />
+      <GenerationCard config={config} setConfig={setConfig} saved={saved} />
 
       <h2 className="section-title">{t("models.cloud.title")}</h2>
       <div className="two-col">

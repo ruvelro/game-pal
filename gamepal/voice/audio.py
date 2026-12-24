@@ -96,6 +96,7 @@ class Speaker:
         self._stop = threading.Event()
         self._idle = threading.Event()
         self._idle.set()
+        self._closed = threading.Event()
         self._thread = threading.Thread(target=self._run, name="speaker", daemon=True)
         self._thread.start()
 
@@ -105,9 +106,16 @@ class Speaker:
 
     def play(self, audio: Audio, rate: int) -> None:
         with self._lock:
+            if self._closed.is_set():
+                return  # sin salida de audio no hay nada que esperar: «hablando» no se queda atascado
             self._queue.append((audio, rate))
             self._idle.clear()
         self._wake.set()
+
+    def close(self) -> None:
+        """Termina el hilo. Sin esto quedaba uno vivo por cada reinicio de la voz."""
+        self._closed.set()
+        self.stop()
 
     def stop(self) -> None:
         with self._lock:
@@ -119,10 +127,22 @@ class Speaker:
         return self._idle.wait(timeout)
 
     def _run(self) -> None:
-        import sounddevice as sd
-
+        try:
+            import sounddevice as sd
+        except Exception:  # falta PortAudio (Linux sin libportaudio2) o no hay sistema de audio
+            log.exception("No hay salida de audio")
+            with self._lock:
+                self._closed.set()
+                self._queue.clear()
+                self._idle.set()
+            return
         while True:
             self._wake.wait()
+            if self._closed.is_set():
+                with self._lock:
+                    self._queue.clear()
+                    self._idle.set()
+                return
             self._wake.clear()
             self._stop.clear()
             stream: Any = None

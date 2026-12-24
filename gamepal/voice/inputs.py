@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +26,22 @@ def _threadsafe(loop: asyncio.AbstractEventLoop, callback: Callback) -> Callback
 
 class HotkeyError(RuntimeError):
     pass
+
+
+def check_combo(combo: str) -> None:
+    """Lanza HotkeyError si pynput no entiende el atajo. Vacío vale: es «sin atajo»."""
+    if not combo:
+        return
+    try:
+        from pynput import keyboard
+    except Exception:  # sin entorno gráfico no hay teclado que comprobar
+        return
+    try:
+        keys = keyboard.HotKey.parse(combo)
+    except ValueError as exc:
+        raise HotkeyError(f"Atajo no válido «{combo}»: usa nombres como <ctrl>+<alt>+p, <f8> o <esc>") from exc
+    if not keys:
+        raise HotkeyError(f"Atajo vacío: «{combo}»")
 
 
 class Hotkeys:
@@ -114,6 +131,7 @@ class Gamepad:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_button: str | None = None
+        self.last_button_at: float | None = None
         self.connected: list[str] = []
         self.error: str | None = None
 
@@ -165,6 +183,7 @@ class Gamepad:
                     if kind == sdl2.SDL_CONTROLLERBUTTONDOWN:
                         name = sdl2.SDL_GameControllerGetStringForButton(button)
                         self.last_button = name.decode() if name else None
+                        self.last_button_at = time.time()
                     if button == wanted:
                         (self._on_press if kind == sdl2.SDL_CONTROLLERBUTTONDOWN else self._on_release)()
         finally:

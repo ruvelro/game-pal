@@ -47,10 +47,19 @@ class OverlayProcess:
                 env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )  # fmt: skip
             self._bus.publish(StatusChanged(component="overlay", state="running", detail="Overlay activo"))
-            _, stderr = await self._process.communicate()
-            code = self._process.returncode
-            message = stderr.decode(errors="replace").strip().splitlines()[-1:] if stderr else []
-            detail = message[0] if message else f"código {code}"
+            # Solo interesa la última línea de lo que escribe: guardarlo todo crecía durante horas de sesión.
+            last = b""
+            assert self._process.stderr is not None
+            while True:
+                try:
+                    line = await self._process.stderr.readline()
+                except ValueError:  # una línea más larga que el búfer: se descarta
+                    continue
+                if not line:
+                    break
+                last = line.strip()[:500] or last
+            code = await self._process.wait()
+            detail = last.decode(errors="replace") if last else f"código {code}"
             if code in (2, 3):
                 self._bus.publish(StatusChanged(component="overlay", state="error", detail=detail))
                 return

@@ -271,7 +271,8 @@ class KnowledgeService:
                 store.finish_source(source_id, "ready")
                 self._progress(source, "ready", pages)
             except asyncio.CancelledError:
-                store.set_status(source_id, "pending")
+                # «queued» y no «pending»: así se retoma sola la próxima vez que se abra el perfil.
+                store.set_status(source_id, "queued")
                 raise
             except Exception as exc:
                 log.warning("Fallo al procesar %s: %s", source.location, exc)

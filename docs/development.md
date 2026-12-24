@@ -162,11 +162,15 @@ tests/
 
 ## Seguridad
 
-- El servidor solo escucha en `127.0.0.1`, comprueba la cabecera `Host` y exige un token aleatorio por arranque.
-- El token viaja en el fragmento de la URL, que el navegador nunca envía al servidor, y no se escribe en el registro.
-- Los proveedores locales solo aceptan direcciones de loopback, sin proxies ni redirecciones.
+- El servidor solo escucha en `127.0.0.1`, comprueba la cabecera `Host` y exige un token aleatorio por arranque. El token se comprueba antes de leer el cuerpo de la petición, que además tiene un tamaño máximo.
+- El token viaja en el fragmento de la URL, que el navegador nunca envía al servidor, y no se escribe en el registro. Al navegador no se le pasa el token sino un enlace de un solo uso (`/api/instance/open/…`, 60 s) que el servidor cambia por él: en Linux la dirección que recibe el navegador se ve en la lista de procesos.
+- El servidor de modelos del jugador puede estar en este equipo, en su red (http) o en internet (solo https), sin redirecciones; el tráfico a este equipo y a la red de casa nunca pasa por un proxy.
+- Los errores de validación de la API nunca devuelven el valor enviado (podría ser una clave).
 - El motor local escucha solo en 127.0.0.1 con una clave aleatoria por arranque, sin red ni interfaz web; sus ficheros se verifican por SHA-256 y muere con game-pal aunque este se cierre de golpe.
-- Las claves de la nube viven en el almacén del sistema (Llavero, Credential Manager o Secret Service); la API solo dice si existen y nunca las devuelve. Las capturas no salen a la nube salvo que el jugador lo active.
+- Las claves de la nube viven en el almacén del sistema (Llavero, Credential Manager o Secret Service); la API solo dice si existen y nunca las devuelve. Las capturas no salen del equipo ni de la red de casa salvo que el jugador lo active (`cloud.allow_images`): tampoco por el proveedor de respaldo ni hacia un servidor propio en internet.
 - Los perfiles se validan con un esquema estricto y sus rutas no pueden salir de su carpeta.
-- Los guardados se leen sin escribirlos nunca, con límites de tamaño y profundidad; los plugins de perfiles de terceros solo se cargan tras confiar en ellos por su hash.
-- Las fuentes de conocimiento solo se descargan de direcciones públicas, también tras redirecciones, respetando `robots.txt`; los ficheros subidos se guardan con un nombre saneado dentro de la carpeta del perfil.
+- Los guardados se leen sin escribirlos nunca, con límites de tamaño y profundidad; los plugins de perfiles de terceros solo se cargan tras confiar en ellos por su hash, y se ejecutan exactamente los bytes comprobados (nunca un `.pyc` que venga con el perfil).
+- Las expresiones regulares de los perfiles se validan al cargarlos y no pueden anidar repeticiones (`(a+)+`).
+- Las fichas de la wiki se buscan al momento solo con los perfiles incluidos; con un perfil añadido por el jugador hay que permitirlo (`knowledge.wiki_lookup: all`), porque esa wiki recibe palabras de la pregunta y de la pantalla.
+- El registro guarda tiempos y tamaños, no el texto de las preguntas, las respuestas ni lo que oye el micrófono, salvo con `memory.log_conversations: true` o arrancando con `-v`.
+- Las fuentes de conocimiento solo se descargan de direcciones públicas, también tras redirecciones (se comprueba además la dirección a la que se conecta de verdad), respetando el `robots.txt` del sitio de destino; los ficheros subidos se guardan con un nombre saneado dentro de la carpeta del perfil.

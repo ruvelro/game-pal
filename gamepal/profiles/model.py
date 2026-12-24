@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
-from gamepal.profiles.signals import Extract, SignalNode
+from gamepal.profiles.signals import Extract, SignalNode, safe_regex
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
@@ -94,6 +94,11 @@ class GameTextSource(_Model):
     id_key: str = "Id"
     name_key: str = "DisplayName"
     id_pattern: str | None = Field(default=None, description="Solo se incluyen ids que casen con esta regex")
+
+    @field_validator("id_pattern")
+    @classmethod
+    def _valid_regex(cls, value: str | None) -> str | None:
+        return safe_regex(value)
 
     @field_validator("path")
     @classmethod

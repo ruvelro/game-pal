@@ -13,6 +13,7 @@ import json
 import logging
 import socket
 import time
+import urllib.request
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -91,6 +92,8 @@ class Fetcher:
         self._locks: dict[str, asyncio.Lock] = {}
         # Para tests: función que decide si un host es público.
         self._is_public = resolver if callable(resolver) else _public
+        # Con un proxy del sistema quien resuelve y conecta es el proxy: su dirección no dice nada del destino.
+        self._check_peer = transport is None and not urllib.request.getproxies()
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -106,6 +109,26 @@ class Fetcher:
         if not public:
             raise FetchError(f"{host} no es una dirección pública; por seguridad no se descarga")
         return host
+
+    def _check_connection(self, response: httpx.Response, url: str) -> None:
+        """La dirección a la que se ha conectado de verdad también debe ser pública.
+
+        El nombre se resuelve una vez para validarlo y otra al conectar: un DNS que cambie la respuesta entre
+        las dos (rebinding) llevaría la descarga a este equipo o a la red de casa. Se comprueba antes de leer
+        nada de la respuesta.
+        """
+        if not self._check_peer:
+            return
+        stream = response.extensions.get("network_stream")
+        address = stream.get_extra_info("server_addr") if stream is not None else None
+        if not address:
+            return
+        try:
+            public = ipaddress.ip_address(str(address[0]).split("%")[0]).is_global
+        except ValueError:
+            return
+        if not public:
+            raise FetchError(f"{urlsplit(url).hostname} no es una dirección pública; por seguridad no se descarga")
 
     async def _polite(self, host: str) -> None:
         lock = self._locks.setdefault(host, asyncio.Lock())
@@ -125,8 +148,9 @@ class Fetcher:
                 assert parser is not None
                 parser.parse(page.text.splitlines())
             except FetchError as exc:
-                # Sin robots.txt (4xx) se permite todo; si el servidor falla (5xx) no se descarga nada.
-                if exc.status is not None and exc.status >= 500:
+                # Sin robots.txt (4xx) se permite todo; si el servidor falla (5xx), no contesta o manda algo
+                # que no se puede leer, no se descarga nada.
+                if exc.status is None or exc.status >= 500:
                     parser = None
                 elif parser is not None:
                     parser.parse([])
@@ -135,6 +159,7 @@ class Fetcher:
         return parser is not None and parser.can_fetch(USER_AGENT, url)
 
     async def fetch(self, url: str, *, etag: str | None = None, last_modified: str | None = None) -> Page:
+        await self._check_host(url)  # antes que robots.txt: el motivo del rechazo es la dirección
         if not await self.allowed(url):
             raise FetchError(f"robots.txt no permite descargar {url}")
         headers = {}
@@ -142,20 +167,27 @@ class Fetcher:
             headers["If-None-Match"] = etag
         if last_modified:
             headers["If-Modified-Since"] = last_modified
-        return await self._get(url, headers=headers)
+        return await self._get(url, headers=headers, robots=True)
 
     async def get_json(self, url: str, max_bytes: int = MAX_JSON_BYTES) -> Any:
         """Una respuesta JSON (la API de una wiki), con las mismas protecciones que una página."""
+        await self._check_host(url)  # antes que robots.txt: el motivo del rechazo es la dirección
         if not await self.allowed(url):
             raise FetchError(f"robots.txt no permite descargar {url}")
-        page = await self._get(url, max_bytes=max_bytes, accept_any=True)
+        page = await self._get(url, max_bytes=max_bytes, accept_any=True, robots=True)
         try:
             return json.loads(page.body)
         except ValueError as exc:
             raise FetchError(f"Respuesta no válida de {url}") from exc
 
     async def _get(
-        self, url: str, *, headers: dict[str, str] | None = None, max_bytes: int | None = None, accept_any: bool = False
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        max_bytes: int | None = None,
+        accept_any: bool = False,
+        robots: bool = False,
     ) -> Page:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
@@ -163,11 +195,19 @@ class Fetcher:
             await self._polite(host)
             try:
                 async with self._client.stream("GET", current, headers=headers) as response:
+                    self._check_connection(response, current)
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location:
                             raise FetchError(f"Redirección sin destino en {current}")
-                        current = urljoin(current, location)
+                        target = urljoin(current, location)
+                        # El robots.txt que vale es el del sitio al que se acaba llegando.
+                        moved = urlsplit(target)[:2] != urlsplit(current)[:2]
+                        current = target
+                        if robots and moved:
+                            await self._check_host(current)
+                        if robots and moved and not await self.allowed(current):
+                            raise FetchError(f"robots.txt no permite descargar {current}")
                         continue
                     if response.status_code == 304:
                         sent = headers or {}

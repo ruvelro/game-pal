@@ -21,6 +21,7 @@ from gamepal.bus import EventBus
 from gamepal.config import AppConfig
 from gamepal.events import AnswerUpdate, QuestionAsked, StatusChanged
 from gamepal.perception.text import normalize
+from gamepal.privacy import said
 from gamepal.providers import Message, Provider, ProviderError
 
 log = logging.getLogger(__name__)
@@ -223,10 +224,11 @@ class MemoryService:
                     lesson = lesson_from(event.text)
                     if lesson:
                         store.add_lesson(profile, lesson)
-                        log.info("Lección guardada: %s", lesson)
-                elif isinstance(event, AnswerUpdate) and event.done and event.text and not event.error:
-                    question = self._questions.pop(event.id, event.title)
-                    store.add_turn(session, event.kind, question, event.text)
+                        log.info("Lección guardada: %s", said(lesson))
+                elif isinstance(event, AnswerUpdate) and event.done:
+                    question = self._questions.pop(event.id, event.title)  # también si la respuesta falló
+                    if event.text and not event.error:
+                        store.add_turn(session, event.kind, question, event.text)
 
     async def _summarize(self, session: int) -> str | None:
         store, provider = self.store, self._provider()
@@ -246,7 +248,7 @@ class MemoryService:
                 ),
                 timeout=12,
             )
-        except (ProviderError, TimeoutError) as exc:
+        except (ProviderError, TimeoutError, ValueError) as exc:
             log.warning("No se pudo resumir la sesión: %s", exc)
             return None
         text = result.text.strip()

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type ConnectionReport, type ConnectionStepId } from "../api";
+import { api, validKey, type ConnectionReport, type ConnectionStepId } from "../api";
 import { Field } from "./ui";
 import { t, type Key } from "../i18n";
 
@@ -119,13 +119,14 @@ export function ServerKey({
           onChange={(e) => onChange(e.target.value)}
           placeholder={configured ? "••••••••" : ""}
         />
-        <button onClick={() => void save()} disabled={value.trim().length < 8}>
+        <button onClick={() => void save()} disabled={!validKey(value)}>
           {t("common.save")}
         </button>
         {configured && (
           <button onClick={() => void api.del("/api/providers/server/key").then(onSaved)}>{t("kn.remove")}</button>
         )}
       </div>
+      {value.trim().length >= 8 && !validKey(value) && <span className="error-text small">{t("models.key.invalid")}</span>}
       {error && <span className="error-text small">{error}</span>}
     </Field>
   );

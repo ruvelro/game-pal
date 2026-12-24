@@ -14,6 +14,55 @@ function readToken(): string | null {
 
 export const token = readToken();
 
+// El daemon cambia de token en cada arranque: una pestaña que quedó abierta con el anterior debe decirlo.
+const unauthorizedListeners = new Set<() => void>();
+let unauthorized = false;
+
+function markUnauthorized() {
+  if (unauthorized) return;
+  unauthorized = true;
+  sessionStorage.removeItem(TOKEN_KEY);
+  unauthorizedListeners.forEach((listener) => listener());
+}
+
+export const isUnauthorized = () => unauthorized;
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => void unauthorizedListeners.delete(listener);
+}
+
+/** El detalle de un error de la API como texto. Nunca se vuelca el valor enviado (puede ser una clave). */
+function detailText(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const lines = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (!item || typeof item !== "object") return "";
+        const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+        const where = Array.isArray(loc) ? loc.filter((part) => part !== "body").join(".") : "";
+        const what = typeof msg === "string" ? msg : "";
+        return where && what ? `${where}: ${what}` : what || where;
+      })
+      .filter(Boolean);
+    if (lines.length) return lines.join(" · ");
+  }
+  return fallback;
+}
+
+async function failure(response: Response): Promise<ApiError> {
+  if (response.status === 401) markUnauthorized();
+  let detail = response.statusText || `HTTP ${response.status}`;
+  try {
+    const data = (await response.json()) as { detail?: unknown };
+    detail = detailText(data.detail, detail);
+  } catch {
+    /* sin cuerpo JSON */
+  }
+  return new ApiError(response.status, detail);
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -32,16 +81,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      const data = (await response.json()) as { detail?: unknown };
-      if (data.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-    } catch {
-      /* sin cuerpo JSON */
-    }
-    throw new ApiError(response.status, detail);
-  }
+  if (!response.ok) throw await failure(response);
   const type = response.headers.get("content-type") ?? "";
   return (type.includes("application/json") ? response.json() : response.blob()) as Promise<T>;
 }
@@ -50,18 +90,34 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+  patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
+  /** Guardado de última hora al cerrar o cambiar de página: sigue en vuelo aunque la pestaña se cierre. */
+  patchOnLeave: (path: string, body: unknown): void => {
+    void fetch(path, {
+      method: "PATCH",
+      keepalive: true,
+      headers: { Authorization: `Bearer ${token ?? ""}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).catch(() => undefined);
+  },
   del: <T>(path: string) => request<T>("DELETE", path),
-  upload: async <T>(path: string, files: FileList): Promise<T> => {
+  /** Un fichero que no es JSON (o que no debe leerse como tal), comprobando antes que la petición fue bien. */
+  download: async (path: string): Promise<Blob> => {
+    const response = await fetch(path, { headers: { Authorization: `Bearer ${token ?? ""}` } });
+    if (!response.ok) throw await failure(response);
+    return response.blob();
+  },
+  upload: async <T>(path: string, files: File[]): Promise<T> => {
     const form = new FormData();
-    Array.from(files).forEach((file) => form.append("files", file));
+    files.forEach((file) => form.append("files", file));
     const response = await fetch(path, { method: "POST", headers: { Authorization: `Bearer ${token ?? ""}` }, body: form });
-    if (!response.ok) {
-      const data = (await response.json().catch(() => ({}))) as { detail?: string };
-      throw new ApiError(response.status, data.detail ?? response.statusText);
-    }
+    if (!response.ok) throw await failure(response);
     return (await response.json()) as T;
   },
 };
+
+/** Lo que admite el servidor como clave de API: sin espacios, comillas ni prefijos como «Bearer ». */
+export const validKey = (key: string) => /^[A-Za-z0-9_\-.:]{8,400}$/.test(key.trim());
 
 export interface EvidenceFact {
   key: string;
@@ -129,6 +185,8 @@ export interface KnowledgeInfo {
 }
 
 export interface KnowledgeProgress {
+  /** Cuándo se emitió (segundos de época). */
+  at?: number;
   profile: string;
   source_id: number;
   location: string;
@@ -279,6 +337,8 @@ export interface AppConfig {
     vision_model: string;
     fast_model: string;
     timeout_seconds: number;
+    /** Si el modelo que razona ve imágenes, game-pal lo usa también para mirar la pantalla. */
+    auto_vision: boolean;
   };
   cloud: Record<"openai" | "anthropic" | "openrouter", { model: string; fast_model: string; vision_model: string }> & {
     allow_images: boolean;
@@ -314,6 +374,8 @@ export interface VoiceConfig {
   tts: { backend: "piper" | "system" | "none"; voice: string; volume: number; rate: number };
   stop_phrases: string[];
   vad_threshold: number;
+  /** Segundos que sigue escuchando tras responder, sin frase clave. 0 lo desactiva. */
+  follow_up_seconds: number;
 }
 
 export interface OutputConfig {
@@ -354,6 +416,8 @@ export interface Devices {
   outputs: string[];
   gamepads: string[];
   last_button: string | null;
+  /** Cuándo se pulsó (segundos de época): distingue una pulsación nueva del mismo botón. */
+  last_button_at?: number | null;
   gamepad_error: string | null;
   voices: Record<string, string>;
   proactive_muted: boolean;
@@ -435,28 +499,69 @@ export interface AskResult {
   usage: { input: number | null; output: number | null };
 }
 
+// Si el servidor acepta el socket pero no manda nada (no hay eventos que repetir), se da por conectado.
+const WS_SETTLE_MS = 1500;
+// Cierre por política: token caducado u origen no admitido. Reintentar no lo arregla.
+const WS_POLICY = 1008;
+
 export function connectEvents(onMessage: (message: BusMessage) => void, onState: (open: boolean) => void) {
   let socket: WebSocket | null = null;
   let closed = false;
   let retry = 500;
+  let timer: number | undefined;
+  let settle: number | undefined;
 
   const open = () => {
+    if (closed) return;
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    socket = new WebSocket(`${scheme}://${window.location.host}/api/events`);
-    socket.onopen = () => {
+    const current = new WebSocket(`${scheme}://${window.location.host}/api/events`);
+    socket = current;
+    let live = false;
+    // «Conectado» solo cuando el servidor ha aceptado el token: abrir el socket no lo garantiza.
+    const accepted = () => {
+      if (live || closed) return;
+      live = true;
       retry = 500;
-      socket?.send(JSON.stringify({ token }));
       onState(true);
     };
-    socket.onmessage = (event) => onMessage(JSON.parse(String(event.data)) as BusMessage);
-    socket.onclose = () => {
+    current.onopen = () => {
+      current.send(JSON.stringify({ token }));
+      settle = window.setTimeout(accepted, WS_SETTLE_MS);
+    };
+    current.onmessage = (event) => {
+      accepted();
+      onMessage(JSON.parse(String(event.data)) as BusMessage);
+    };
+    current.onclose = (event) => {
+      window.clearTimeout(settle);
       onState(false);
-      if (!closed) window.setTimeout(open, (retry = Math.min(retry * 2, 8000)));
+      if (closed) return;
+      const again = () => {
+        if (closed) return;
+        retry = Math.min(retry * 2, 8000);
+        timer = window.setTimeout(open, retry);
+      };
+      if (event.code === WS_POLICY && !live) {
+        // Se confirma con una petición normal: un 401 enseña el aviso de sesión caducada y deja de reintentar.
+        void request("GET", "/api/status")
+          .catch(() => undefined)
+          .finally(again);
+        return;
+      }
+      again();
     };
   };
+  const stop = onUnauthorized(() => {
+    closed = true;
+    window.clearTimeout(timer);
+    socket?.close();
+  });
   open();
   return () => {
     closed = true;
+    stop();
+    window.clearTimeout(timer);
+    window.clearTimeout(settle);
     socket?.close();
   };
 }
@@ -496,6 +601,8 @@ export interface TierPreset {
 }
 
 export interface DownloadProgress {
+  /** Cuándo se emitió (segundos de época); falta en lo que informa /api/engine. */
+  at?: number;
   item: string;
   label: string;
   received: number;
@@ -518,6 +625,8 @@ export interface EngineStatus {
   tiers: TierPreset[];
   downloads: DownloadProgress[];
   busy: boolean;
+  /** Cuándo se pidió este estado (lo pone la GUI): lo anterior a eso que llegó en vivo ya está superado. */
+  loaded_at?: number;
 }
 
 export const formatBytes = (bytes: number) =>

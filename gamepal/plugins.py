@@ -10,9 +10,9 @@ dentro de game-pal, así que:
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import logging
 import sys
+import types
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -69,21 +69,28 @@ def plugin_digest(path: Path) -> str:
 
 
 def load_plugin(loaded: LoadedProfile, trusted: dict[str, str]) -> Any | None:
-    """Importa el plugin del perfil si existe y es de confianza."""
+    """Ejecuta el plugin del perfil si existe y es de confianza.
+
+    Se ejecutan exactamente los bytes cuyo hash se ha comprobado: el fichero se lee una sola vez y no pasa
+    por el importador de Python, que usaría antes un `__pycache__/plugin.*.pyc` que viniera con el perfil.
+    La confianza cubre solo `plugin.py`: un plugin debe valerse por sí mismo.
+    """
     path = loaded.root / PLUGIN_FILE
     if not path.is_file():
         return None
-    digest = plugin_digest(path)
+    try:
+        source = path.read_bytes()
+    except OSError as exc:
+        raise PluginError(f"No se pudo leer {path}: {exc}") from exc
+    digest = hashlib.sha256(source).hexdigest()
     if not loaded.bundled and trusted.get(loaded.profile.id) != digest:
         raise UntrustedPluginError(loaded.profile.id, digest)
     name = f"gamepal_profile_{loaded.profile.id.replace('-', '_')}"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise PluginError(f"No se pudo cargar {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
+    module = types.ModuleType(name)
+    module.__file__ = str(path)
+    sys.modules[name] = module  # las dataclasses del plugin buscan aquí su módulo
     try:
-        spec.loader.exec_module(module)
+        exec(compile(source, str(path), "exec"), module.__dict__)  # noqa: S102 - código en el que se ha confiado
     except Exception as exc:
         sys.modules.pop(name, None)
         raise PluginError(f"El plugin de '{loaded.profile.id}' falló al cargarse: {exc}") from exc

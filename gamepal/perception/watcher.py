@@ -18,6 +18,7 @@ from gamepal.capture import (
     CaptureBackend,
     CaptureUnavailableError,
     Frame,
+    RGBImage,
     WindowInfo,
     downscale,
     match_window,
@@ -122,20 +123,26 @@ class ScreenWatcher:
         return window
 
     async def run(self) -> None:
-        while True:
-            await self._running.wait()
-            try:
-                delay = await self._tick()
-            except CaptureUnavailableError as exc:
-                self._status("error", str(exc))
-                delay = 5.0
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                log.exception("Error en el bucle de captura")
-                self._status("error", f"Error de captura: {exc}")
-                delay = 2.0
-            await asyncio.sleep(delay)
+        try:
+            while True:
+                await self._running.wait()
+                try:
+                    delay = await self._tick()
+                except CaptureUnavailableError as exc:
+                    self._status("error", str(exc))
+                    delay = 5.0
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log.exception("Error en el bucle de captura")
+                    self._status("error", f"Error de captura: {exc}")
+                    delay = 2.0
+                await asyncio.sleep(delay)
+        finally:
+            # Una lectura a medias de este observador no debe llegar al siguiente (otro perfil, otra ventana).
+            reading, self._ocr_task = self._ocr_task, None
+            if reading is not None and not reading.done():
+                reading.cancel()
 
     async def _tick(self) -> float:
         if not self._target.defined:
@@ -159,11 +166,15 @@ class ScreenWatcher:
             self._status("waiting", "El juego no está en primer plano")
             return BACKGROUND_POLL_S
 
-        raw = await asyncio.to_thread(self._backend.grab, window)
-        if raw is None:
+        def grab() -> RGBImage | None:
+            # Capturar y reducir, fuera del bucle de eventos: reducir una ventana 4K son más de 100 ms.
+            raw = self._backend.grab(window)
+            return None if raw is None else downscale(raw, self._config.max_width)
+
+        image = await asyncio.to_thread(grab)
+        if image is None:
             await self._locate(force=True)
             return 0.5
-        image = downscale(raw, self._config.max_width)
         self._frame_id += 1
         frame = Frame(self._frame_id, image, window)
         self.latest_frame = frame
@@ -201,7 +212,8 @@ class ScreenWatcher:
         self._bus.publish(
             FrameCaptured(frame_id=frame.id, width=frame.width, height=frame.height, distance=moved, changed=changed)
         )
-        self._status("running", f"Observando {window.title or window.process}")
+        if not self.paused:  # si se pausó a media vuelta, el estado ya dice «en pausa»
+            self._status("running", f"Observando {window.title or window.process}")
         active = now - self._last_change < ACTIVE_HOLD_S
         return 1.0 / (self._config.active_fps if active else self._config.idle_fps)
 
@@ -213,6 +225,8 @@ class ScreenWatcher:
             log.exception("Error de OCR")
             self._bus.publish(StatusChanged(component="ocr", state="error", detail=str(exc)))
             return
+        if self._ocr_task is not asyncio.current_task():
+            return  # el observador se paró mientras se leía
         elapsed = (time.perf_counter() - started) * 1000
         self._bus.publish(StatusChanged(component="ocr", state="ready", detail=f"{len(lines)} líneas"))
         self._bus.publish(ScreenRead(frame_id=frame.id, backend=self._ocr.name, elapsed_ms=elapsed, lines=lines))

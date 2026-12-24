@@ -7,19 +7,23 @@ solo local, local con la nube de respaldo, nube para razonar y local para mirar,
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 from gamepal.activity import ActivityStore, RequestRecord
 from gamepal.bus import EventBus
 from gamepal.config import AppConfig, Role
 from gamepal.events import ActivityRecorded
-from gamepal.keystore import SecretStore
+from gamepal.keystore import KEYS, SecretStore
 from gamepal.providers.anthropic_provider import DEFAULT_FAST_MODEL, DEFAULT_MODEL, AnthropicProvider
 from gamepal.providers.base import Capabilities, ChatResult, Message, ModelTraits, Provider, ProviderError, Usage
 from gamepal.providers.openai_compat import LocalOpenAIProvider, OpenAIProvider, OpenRouterProvider
+from gamepal.security import is_private_host
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +45,19 @@ def model_for(config: AppConfig, provider: ProviderName, role: Role) -> str:
     if role == "vision":
         return cloud.vision_model or cloud.model or (DEFAULT_MODEL if provider == "anthropic" else "")
     return cloud.model or (DEFAULT_MODEL if provider == "anthropic" else "")
+
+
+def stays_home(config: AppConfig, provider: ProviderName) -> bool:
+    """Si lo que se envía a ese proveedor se queda en este equipo o en la red de casa.
+
+    El proveedor «local» es el servidor del jugador, que también puede estar en internet por https: ahí una
+    captura de pantalla sale del equipo igual que con una nube.
+    """
+    if provider != "local":
+        return False
+    if config.provider.kind == "managed":
+        return True
+    return is_private_host(urlsplit(config.provider.base_url).hostname)
 
 
 class ProviderHub:
@@ -66,6 +83,19 @@ class ProviderHub:
             "openrouter": lambda cfg, key: OpenRouterProvider(key or "", timeout=cfg.provider.timeout_seconds),
         }
         self._clients: dict[str, Provider] = {}
+        # Clientes sustituidos que aún tienen una respuesta en curso: se cierran cuando esta acaba.
+        self._retired: list[Provider] = []
+        self._in_use: dict[int, int] = {}
+        # Claves leídas del almacén del sistema fuera del bucle de eventos (el llavero puede tardar o preguntar).
+        self._keys: dict[str, str | None] | None = None
+
+    def _secret(self, name: str) -> str | None:
+        if self._keys is not None:
+            return self._keys.get(name)
+        return self.secrets.get(name)  # type: ignore[arg-type]
+
+    async def load_keys(self) -> None:
+        self._keys = await asyncio.to_thread(lambda: {name: self.secrets.get(name) for name in KEYS})
 
     def _local(self, cfg: AppConfig, _key: str | None) -> Provider:
         if cfg.provider.kind == "managed":
@@ -80,18 +110,47 @@ class ProviderHub:
         return LocalOpenAIProvider(
             cfg.provider.base_url,
             cfg.provider.model,
-            api_key=self.secrets.get("server"),
+            api_key=self._secret("server"),
             timeout=cfg.provider.timeout_seconds,
         )
 
     async def aclose(self) -> None:
-        for client in self._clients.values():
+        for client in [*self._clients.values(), *self._retired]:
             await client.aclose()
         self._clients.clear()
+        self._retired.clear()
 
     async def reset(self) -> None:
-        """Tras cambiar la configuración o una clave, los clientes se recrean al usarlos."""
-        await self.aclose()
+        """Tras cambiar la configuración o una clave, los clientes se recrean al usarlos.
+
+        Los que tienen una respuesta a medias no se cierran todavía: cortarla dejaba al jugador con un error.
+        """
+        await self.load_keys()
+        clients = list(self._clients.values())
+        self._clients.clear()
+        for client in clients:
+            if self._in_use.get(id(client)):
+                self._retired.append(client)
+            else:
+                await client.aclose()
+
+    @asynccontextmanager
+    async def using(self, name: ProviderName) -> AsyncIterator[Provider]:
+        """El cliente de un proveedor, marcado como en uso mientras dura la petición."""
+        client = self.client(name)
+        key = id(client)
+        self._in_use[key] = self._in_use.get(key, 0) + 1
+        try:
+            yield client
+        finally:
+            left = self._in_use[key] - 1
+            if left:
+                self._in_use[key] = left
+            else:
+                del self._in_use[key]
+                if client in self._retired:
+                    self._retired.remove(client)
+                    await client.aclose()
 
     def client(self, name: ProviderName) -> Provider:
         if name not in self._clients:
@@ -100,14 +159,14 @@ class ProviderHub:
                 raise ProviderError(f"Proveedor desconocido: {name}")
             key = None
             if name != "local":
-                key = self.secrets.get(name)  # type: ignore[arg-type]
+                key = self._secret(name)
                 if not key:
                     raise ProviderError(f"Falta la clave de {name}; añádela en la página Modelos")
             self._clients[name] = factory(self._config(), key)
         return self._clients[name]
 
     def available(self, name: ProviderName) -> bool:
-        return name == "local" or bool(self.secrets.get(name))  # type: ignore[arg-type]
+        return name == "local" or bool(self._secret(name))
 
     def route(self, role: Role) -> RoutedProvider:
         return RoutedProvider(self, role)
@@ -145,13 +204,20 @@ class RoutedProvider:
     def model(self) -> str:
         return self._targets()[0][1]
 
-    def _targets(self, model: str | None = None) -> list[tuple[str, str]]:
+    def _targets(self, model: str | None = None, messages: list[Message] | None = None) -> list[tuple[str, str]]:
         config = self._hub._config()
         route = getattr(config.routing, self.role)
         targets = [(route.provider, model or model_for(config, route.provider, self.role))]
         if route.fallback not in ("none", route.provider):
             # El respaldo usa su propio modelo para la tarea: el nombre del principal no le sirve.
             targets.append((route.fallback, model_for(config, route.fallback, self.role)))
+        if messages and not config.cloud.allow_images and any(m.images for m in messages):
+            # Una captura solo sale del equipo si el jugador lo ha permitido, tampoco por el respaldo.
+            targets = [target for target in targets if stays_home(config, target[0])]
+            if not targets:
+                raise ProviderError(
+                    "La captura de pantalla no se envía fuera de tu equipo: actívalo en Modelos si lo quieres"
+                )
         return targets
 
     async def aclose(self) -> None:
@@ -191,14 +257,14 @@ class RoutedProvider:
         think: int = 0,
     ) -> ChatResult:
         last: ProviderError | None = None
-        for index, (provider, chosen) in enumerate(self._targets(model)):
+        for index, (provider, chosen) in enumerate(self._targets(model, messages)):
             started = time.perf_counter()
             try:
-                client = self._hub.client(provider)
-                result = await client.chat(
-                    messages, model=chosen or None, max_tokens=max_tokens, temperature=temperature,
-                    json_schema=json_schema, think=think,
-                )  # fmt: skip
+                async with self._hub.using(provider) as client:
+                    result = await client.chat(
+                        messages, model=chosen or None, max_tokens=max_tokens, temperature=temperature,
+                        json_schema=json_schema, think=think,
+                    )  # fmt: skip
             except ProviderError as exc:
                 self._record(provider, chosen, False, started, Usage(), index > 0, str(exc))
                 last = exc
@@ -218,7 +284,7 @@ class RoutedProvider:
         think: int = 0,
     ) -> AsyncIterator[str]:
         last: ProviderError | None = None
-        for index, (provider, chosen) in enumerate(self._targets(model)):
+        for index, (provider, chosen) in enumerate(self._targets(model, messages)):
             started = time.perf_counter()
             usage = Usage()
             emitted = False
@@ -230,13 +296,13 @@ class RoutedProvider:
                     on_usage(value)
 
             try:
-                client = self._hub.client(provider)
-                async for delta in client.chat_stream(
-                    messages, model=chosen or None, max_tokens=max_tokens, temperature=temperature, on_usage=capture,
-                    think=think,
-                ):  # fmt: skip
-                    emitted = True
-                    yield delta
+                async with self._hub.using(provider) as client:
+                    async for delta in client.chat_stream(
+                        messages, model=chosen or None, max_tokens=max_tokens, temperature=temperature,
+                        on_usage=capture, think=think,
+                    ):  # fmt: skip
+                        emitted = True
+                        yield delta
             except ProviderError as exc:
                 self._record(provider, chosen, False, started, usage, index > 0, str(exc))
                 last = exc

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { api, type Component, type SetupCheck, type Status } from "../api";
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { api, type Component, type Devices, type SetupCheck, type Status } from "../api";
 import type { Page } from "../App";
 import { CheckRow, useSetupInfo } from "../components/Checks";
 import { GameState } from "../components/GameState";
@@ -24,6 +24,13 @@ function Conversation({ live }: { live: LiveState }) {
   const [error, setError] = useState<string | null>(null);
   const [talking, setTalking] = useState(false);
   const [muted, setMuted] = useState(false);
+  // Los avisos pueden estar ya silenciados (por el atajo, o desde otra pestaña).
+  useEffect(() => {
+    api
+      .get<Devices>("/api/voice/devices")
+      .then((devices) => setMuted(devices.proactive_muted))
+      .catch(() => undefined);
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -50,8 +57,18 @@ function Conversation({ live }: { live: LiveState }) {
 
   const toggleMute = async () => {
     const next = !muted;
-    await api.post("/api/proactive", { muted: next }).catch(() => undefined);
-    setMuted(next);
+    try {
+      await api.post("/api/proactive", { muted: next });
+      setMuted(next);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  // «Hablar» también con el teclado: se mantiene pulsado Espacio o Intro.
+  const talkKey = (down: boolean) => (event: KeyboardEvent) => {
+    if (event.key !== " " && event.key !== "Enter") return;
+    event.preventDefault();
+    if (!event.repeat) void ptt(down);
   };
 
   const voiceState = live.voice?.state;
@@ -64,6 +81,7 @@ function Conversation({ live }: { live: LiveState }) {
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder={t("home.ask.placeholder")}
+          aria-label={t("home.ask.send")}
           maxLength={4000}
         />
         <button className="primary" disabled={!prompt.trim()}>
@@ -76,6 +94,11 @@ function Conversation({ live }: { live: LiveState }) {
           onPointerDown={() => void ptt(true)}
           onPointerUp={() => void ptt(false)}
           onPointerLeave={() => void ptt(false)}
+          onPointerCancel={() => void ptt(false)}
+          onKeyDown={talkKey(true)}
+          onKeyUp={talkKey(false)}
+          onBlur={() => void ptt(false)}
+          aria-pressed={talking}
         >
           {talking ? t("home.talking") : t("home.talk")}
         </button>

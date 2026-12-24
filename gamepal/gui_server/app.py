@@ -10,6 +10,7 @@ import asyncio
 import io
 import json
 import logging
+import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -17,7 +18,8 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -44,22 +46,71 @@ from gamepal.security import UnsafeUrlError, allowed_host_header, is_loopback_ho
 from gamepal.system import can_open_settings, open_settings, total_memory_gb
 from gamepal.ui_build import STATIC_DIR
 from gamepal.voice.audio import list_devices, measure_input, play_test_tone
+from gamepal.voice.inputs import HotkeyError, check_combo
 from gamepal.voice.models import PIPER_DEFAULT_VOICES
 
 log = logging.getLogger(__name__)
 
 WS_AUTH_TIMEOUT_S = 5.0
+# Lo que la API acepta sin contar las subidas de ficheros: configuración, preguntas, claves…
+MAX_BODY_BYTES = 1024 * 1024
+MAX_UPLOAD_FILES = 20
+UPLOAD_PATH = "/api/knowledge/upload"
+# El enlace con el que se abre la GUI vale una vez y durante poco tiempo.
+ENTRY_CODE_SECONDS = 60.0
+
+
+def _bearer(request: Request) -> str | None:
+    header = request.headers.get("authorization", "")
+    return header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else None
+
+
+def merge_patch(target: Any, patch: Any) -> Any:
+    """JSON Merge Patch (RFC 7396): los objetos se mezclan, `null` borra la clave y lo demás se sustituye."""
+    if not isinstance(patch, dict):
+        return patch
+    result = dict(target) if isinstance(target, dict) else {}
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        else:
+            result[key] = merge_patch(result.get(key), value)
+    return result
+
+
+def _validation_detail(errors: Any) -> str:
+    """Qué campo falla y por qué, sin repetir nunca el valor enviado (puede ser una clave)."""
+    parts = []
+    for error in errors:
+        where = ".".join(str(step) for step in error.get("loc", ()) if step not in ("body", "query", "path"))
+        parts.append(f"{where}: {error.get('msg', '')}" if where else str(error.get("msg", "")))
+    return "; ".join(parts) or "Datos no válidos"
 
 
 class SecurityHeaders(BaseHTTPMiddleware):
-    def __init__(self, app: Any, port: int) -> None:
+    def __init__(self, app: Any, port: int, token: str) -> None:
         super().__init__(app)
         self.port = port
+        self.token = token
 
-    async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    def _refuse(self, request: Request) -> Response | None:
+        """Lo que se rechaza antes de leer el cuerpo: así nadie sin token llena la memoria o el disco."""
         if not allowed_host_header(request.headers.get("host"), self.port):
             return JSONResponse({"detail": "Host no permitido"}, status_code=status.HTTP_421_MISDIRECTED_REQUEST)
-        response = await call_next(request)
+        path = request.url.path
+        if not path.startswith("/api/") or path.startswith("/api/instance"):
+            return None
+        if not tokens_match(self.token, _bearer(request)):
+            return JSONResponse({"detail": "Token no válido"}, status_code=status.HTTP_401_UNAUTHORIZED)
+        limit = MAX_UPLOAD_FILES * MAX_UPLOAD_BYTES + MAX_BODY_BYTES if path == UPLOAD_PATH else MAX_BODY_BYTES
+        length = request.headers.get("content-length", "0")
+        if not length.isdigit() or int(length) > limit:
+            return JSONResponse({"detail": "Demasiados datos"}, status_code=status.HTTP_413_CONTENT_TOO_LARGE)
+        return None
+
+    async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        refused = self._refuse(request)
+        response = refused if refused is not None else await call_next(request)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
             f"connect-src 'self' ws://127.0.0.1:{self.port} ws://localhost:{self.port}; "
@@ -141,6 +192,7 @@ def create_app(
     port: int,
     shutdown: Callable[[], None] | None = None,
     show: Callable[[], object] | None = None,
+    gui_url: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -155,16 +207,43 @@ def create_app(
     app = FastAPI(
         title="game-pal", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
-    app.add_middleware(SecurityHeaders, port=port)
+    app.add_middleware(SecurityHeaders, port=port, token=token)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # La respuesta por defecto de FastAPI devuelve lo enviado: una clave mal pegada saldría en pantalla.
+        return JSONResponse({"detail": _validation_detail(exc.errors())}, status_code=422)
 
     def require_token(request: Request) -> None:
-        header = request.headers.get("authorization", "")
-        given = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else None
-        if not tokens_match(token, given):
+        if not tokens_match(token, _bearer(request)):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token no válido")
 
     auth = [Depends(require_token)]
     last_show = [0.0]
+    entry_codes: dict[str, float] = {}
+
+    def entry_url() -> str:
+        """Dirección para abrir la GUI en el navegador, sin el token.
+
+        En Linux el navegador recibe la dirección como argumento y cualquier usuario del equipo puede leerla
+        en la lista de procesos. Lleva un código de un solo uso que el servidor cambia por el token.
+        """
+        now = time.monotonic()
+        for code in [code for code, expires in entry_codes.items() if expires < now]:
+            del entry_codes[code]
+        code = secrets.token_urlsafe(24)
+        entry_codes[code] = now + ENTRY_CODE_SECONDS
+        return f"http://127.0.0.1:{port}/api/instance/open/{code}"
+
+    app.state.entry_url = entry_url
+
+    @app.get("/api/instance/open/{code}")
+    async def instance_open(code: str) -> Response:
+        expires = entry_codes.pop(code, None)
+        if expires is None or expires < time.monotonic():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Este enlace ya se usó o ha caducado")
+        # El token va en el fragmento: el navegador no lo manda a ningún servidor.
+        return RedirectResponse(f"{gui_url or f'http://127.0.0.1:{port}/'}#token={token}", status_code=303)
 
     # Sin token: solo sirven para que una segunda instancia de game-pal pida abrir la GUI de esta.
     @app.get("/api/instance")
@@ -219,17 +298,19 @@ def create_app(
     async def get_config() -> dict[str, Any]:
         return daemon.config.model_dump(mode="json")
 
-    @app.put("/api/config", dependencies=auth)
-    async def put_config(request: Request) -> dict[str, Any]:
+    async def validated(data: Any) -> AppConfig:
+        """La configuración que pide la GUI, comprobada antes de guardar nada."""
         try:
-            config = AppConfig.model_validate(await request.json())
+            config = AppConfig.model_validate(data)
             # Valida la URL del proveedor antes de guardar nada.
             from gamepal.providers import create_provider
 
             probe = create_provider(config.provider)
             if probe is not None:
                 await probe.aclose()
-        except (ValidationError, UnsafeUrlError, ProviderError, json.JSONDecodeError) as exc:
+        except ValidationError as exc:
+            raise HTTPException(422, _validation_detail(exc.errors())) from exc
+        except (UnsafeUrlError, ProviderError) as exc:
             raise HTTPException(422, str(exc)) from exc
         catalog = daemon.engine.catalog
         if config.runtime.variant != "auto" and catalog.runtime.variant(config.runtime.variant) is None:
@@ -245,8 +326,41 @@ def create_app(
         for profile_id, folder in config.game_dirs.items():
             if folder and not expand_path(folder).is_dir():
                 raise HTTPException(422, f"La carpeta del juego para '{profile_id}' no existe: {folder}")
-        await daemon.apply(config)
+        # Un atajo que el sistema no entiende dejaría sin registrar todos los demás.
+        for combo in (config.voice.push_to_talk.key, config.output.overlay.chat_key, config.output.proactive.mute_key):
+            try:
+                check_combo(combo)
+            except HotkeyError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        return config
+
+    async def body_json(request: Request) -> Any:
+        try:
+            return await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "El cuerpo no es JSON válido") from exc
+
+    @app.put("/api/config", dependencies=auth)
+    async def put_config(request: Request) -> dict[str, Any]:
+        await daemon.apply(await validated(await body_json(request)), origin="gui")
         return daemon.config.model_dump(mode="json")
+
+    @app.patch("/api/config", dependencies=auth)
+    async def patch_config(request: Request) -> dict[str, Any]:
+        """Cambia solo lo que se envía (JSON Merge Patch) sobre la configuración que haya en ese momento.
+
+        Así una página de la GUI con una copia antigua no pisa lo que el daemon ha detectado entretanto.
+        """
+        patch = await body_json(request)
+        if not isinstance(patch, dict):
+            raise HTTPException(422, "Se esperaba un objeto con los cambios")
+        for _ in range(5):
+            base = daemon.config
+            config = await validated(merge_patch(base.model_dump(mode="json"), patch))
+            # Si otro cambio se adelantó mientras se validaba, se rehace sobre la configuración nueva.
+            if await daemon.apply(config, origin="gui", expect=base):
+                return daemon.config.model_dump(mode="json")
+        raise HTTPException(status.HTTP_409_CONFLICT, "La configuración está cambiando: inténtalo otra vez")
 
     @app.get("/api/profiles", dependencies=auth)
     async def list_profiles() -> dict[str, Any]:
@@ -459,7 +573,9 @@ def create_app(
     @app.post("/api/knowledge/upload", dependencies=auth)
     async def knowledge_upload(files: list[UploadFile]) -> dict[str, Any]:
         added = []
-        for upload in files[:20]:
+        if len(files) > MAX_UPLOAD_FILES:
+            raise HTTPException(422, f"Como mucho {MAX_UPLOAD_FILES} ficheros a la vez")
+        for upload in files:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
             try:
                 source = daemon.knowledge.add_file(upload.filename or "fichero", data)
@@ -570,7 +686,9 @@ def create_app(
             url = validate_model_server(url)
         except UnsafeUrlError as exc:
             return address_failed(url, str(exc)).model_dump()
-        saved: str | None = await asyncio.to_thread(daemon.secrets.get, "server")
+        # La clave guardada es del servidor configurado: no se manda a otra dirección que solo se está probando.
+        same = urlsplit(url).netloc == urlsplit(config.provider.base_url).netloc
+        saved: str | None = await asyncio.to_thread(daemon.secrets.get, "server") if same else None
         key = body.key.strip() or saved
         remote = not is_loopback_host(urlsplit(url).hostname)
         provider = LocalOpenAIProvider(url, model, api_key=key, timeout=config.provider.timeout_seconds)
@@ -634,8 +752,11 @@ def create_app(
         untrusted = daemon.evidence.untrusted
         if untrusted is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "No hay ningún plugin pendiente de confianza")
-        trusted = {**daemon.config.trusted_plugins, untrusted.profile_id: untrusted.digest}
-        await daemon.apply(daemon.config.model_copy(update={"trusted_plugins": trusted}))
+        await daemon.change(
+            lambda config: config.model_copy(
+                update={"trusted_plugins": {**config.trusted_plugins, untrusted.profile_id: untrusted.digest}}
+            )
+        )
         return {"trusted": True}
 
     def _profile_id() -> str:
@@ -741,6 +862,8 @@ def create_app(
             **devices,
             "gamepads": gamepad.connected if gamepad else [],
             "last_button": gamepad.last_button if gamepad else None,
+            # Cuándo se pulsó: la GUI distingue así una pulsación nueva del mismo botón.
+            "last_button_at": gamepad.last_button_at if gamepad else None,
             "gamepad_error": gamepad.error if gamepad else None,
             "voices": PIPER_DEFAULT_VOICES,
             "proactive_muted": daemon.assistant.proactive_muted,
@@ -784,13 +907,12 @@ def create_app(
 
     @app.post("/api/setup/tier", dependencies=auth)
     async def setup_tier(body: TierRequest) -> dict[str, Any]:
-        config = apply_tier(daemon.config, daemon.engine.catalog, body.tier, body.engine)
-        await daemon.apply(config)
-        return config.model_dump(mode="json")
+        await daemon.change(lambda config: apply_tier(config, daemon.engine.catalog, body.tier, body.engine))
+        return daemon.config.model_dump(mode="json")
 
     @app.post("/api/setup/done", dependencies=auth)
     async def setup_done(body: SetupDoneRequest) -> dict[str, bool]:
-        await daemon.apply(daemon.config.model_copy(update={"setup_completed": body.done}))
+        await daemon.change(lambda config: config.model_copy(update={"setup_completed": body.done}))
         return {"ok": True}
 
     @app.post("/api/voice/mic-test", dependencies=auth)

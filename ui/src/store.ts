@@ -50,6 +50,9 @@ const initial: LiveState = {
   downloads: {},
 };
 
+// El daemon avisa por el WebSocket de cada cambio de configuración (los suyos y los de la GUI).
+const configListeners = new Set<() => void>();
+
 const MAX_ANSWERS = 6;
 
 function reduce(state: LiveState, message: BusMessage): LiveState {
@@ -70,7 +73,9 @@ function reduce(state: LiveState, message: BusMessage): LiveState {
     }
     case "knowledge.progress": {
       const progress = message.data as KnowledgeProgress;
-      return { ...state, knowledge: { ...state.knowledge, [progress.source_id]: progress } };
+      // Los identificadores de fuente son de cada perfil: al cambiar de perfil, lo anterior ya no vale.
+      const others = Object.values(state.knowledge).some((p) => p.profile !== progress.profile) ? {} : state.knowledge;
+      return { ...state, knowledge: { ...others, [progress.source_id]: progress } };
     }
     case "evidence":
       return { ...state, evidence: (message.data as { snapshot: EvidenceSnapshot }).snapshot };
@@ -99,7 +104,11 @@ export function useLive(): LiveState {
   useEffect(
     () =>
       connectEvents(
-        (message) => setState((current) => reduce(current, message)),
+        (message) => {
+          // No es estado de la vista: avisa a quien tenga la configuración cargada para que la recargue.
+          if (message.topic === "config") configListeners.forEach((listener) => listener());
+          else setState((current) => reduce(current, message));
+        },
         (connected) => setState((current) => ({ ...current, connected })),
       ),
     [],
@@ -127,70 +136,163 @@ export function useStatus(intervalMs = 3000) {
 // Espera tras el último cambio antes de guardar: agrupa las teclas y el arrastre de los controles.
 const AUTOSAVE_MS = 700;
 
+type Json = unknown;
+const isObject = (value: Json): value is Record<string, Json> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const same = (a: Json, b: Json) => JSON.stringify(a) === JSON.stringify(b);
+
+/** JSON Merge Patch (RFC 7396) que lleva `base` a `next`: solo lo que ha cambiado. `undefined` si son iguales. */
+export function mergePatch(base: Json, next: Json): Json | undefined {
+  if (!isObject(base) || !isObject(next)) return same(base, next) ? undefined : next;
+  const patch: Record<string, Json> = {};
+  for (const key of Object.keys(base)) if (!(key in next)) patch[key] = null;
+  for (const [key, value] of Object.entries(next)) {
+    const part = key in base ? mergePatch(base[key], value) : value;
+    if (part !== undefined) patch[key] = part;
+  }
+  return Object.keys(patch).length ? patch : undefined;
+}
+
+/**
+ * Mezcla a tres bandas: lo del servidor (`remote`) manda salvo donde el jugador ha cambiado algo
+ * respecto a `base` y aún no está guardado.
+ */
+export function merge3<T>(base: T, local: T, remote: T): T {
+  if (same(base, local)) return remote;
+  if (isObject(base) && isObject(local) && isObject(remote)) {
+    const out: Record<string, Json> = {};
+    for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+      const value = merge3(base[key], local[key], remote[key]);
+      if (value !== undefined) out[key] = value;
+    }
+    return out as T;
+  }
+  return local;
+}
+
 /**
  * La configuración, que se guarda sola poco después de cada cambio hecho con `setConfig`.
  * `save` guarda al momento (para los botones que prueban algo y necesitan la configuración ya aplicada).
+ *
+ * Al servidor solo va lo que el jugador ha cambiado (PATCH): así no se pisa lo que el daemon detecta por su
+ * cuenta (perfil del juego abierto, modelo, visión) ni lo que se cambia por otra vía (confiar en un plugin).
  */
 export function useConfig() {
   const [config, setLocal] = useState<AppConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Cambios aún sin guardar y su temporizador.
-  const pending = useRef<AppConfig | null>(null);
+  // Última configuración conocida del servidor y la que se ve en pantalla (con lo aún no guardado).
+  const server = useRef<AppConfig | null>(null);
+  const local = useRef<AppConfig | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  const savedTimer = useRef<number | undefined>(undefined);
+  // Guardado en curso: los siguientes esperan a que acabe, nunca se solapan.
+  const flight = useRef<Promise<boolean> | null>(null);
+  const alive = useRef(true);
 
-  const reload = useCallback(
-    () =>
-      api
-        .get<AppConfig>("/api/config")
-        .then(setLocal)
-        .catch((e: Error) => setError(e.message)),
-    [],
+  const show = useCallback((next: AppConfig) => {
+    local.current = next;
+    if (alive.current) setLocal(next);
+  }, []);
+
+  const adopt = useCallback(
+    (base: AppConfig | null, remote: AppConfig) => {
+      const current = local.current;
+      server.current = remote;
+      show(base && current ? merge3(base, current, remote) : remote);
+    },
+    [show],
   );
-  useEffect(() => void reload(), [reload]);
 
-  const save = useCallback(async (next: AppConfig) => {
+  const reload = useCallback(async () => {
+    try {
+      const remote = await api.get<AppConfig>("/api/config");
+      // Con un guardado en vuelo, su respuesta ya trae la configuración completa y más reciente.
+      if (flight.current === null) adopt(server.current, remote);
+    } catch (e) {
+      if (alive.current) setError((e as Error).message);
+    }
+  }, [adopt]);
+
+  const flush = useCallback((): Promise<boolean> => {
     window.clearTimeout(timer.current);
-    pending.current = null;
+    if (flight.current) return flight.current.then(() => flush());
+    const sent = local.current;
+    const patch = sent && server.current ? mergePatch(server.current, sent) : undefined;
+    if (!sent || patch === undefined) return Promise.resolve(true);
     setError(null);
     setSaved(false);
     setSaving(true);
-    try {
-      const stored = await api.put<AppConfig>("/api/config", next);
-      // Si se ha seguido editando mientras se guardaba, no se pisa lo nuevo.
-      if (pending.current === null) setLocal(stored);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2000);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }, []);
+    const run = (async () => {
+      try {
+        const stored = await api.patch<AppConfig>("/api/config", patch);
+        // Lo editado mientras se guardaba se conserva encima de lo que devuelve el servidor.
+        flight.current = null;
+        adopt(sent, stored);
+        return true;
+      } catch (e) {
+        flight.current = null;
+        if (alive.current) setError((e as Error).message);
+        return false;
+      }
+    })();
+    flight.current = run;
+    return run.then(async (ok) => {
+      const more = ok && local.current && server.current && mergePatch(server.current, local.current) !== undefined;
+      if (more) return flush();
+      if (alive.current) {
+        setSaving(false);
+        if (ok) {
+          setSaved(true);
+          window.clearTimeout(savedTimer.current);
+          savedTimer.current = window.setTimeout(() => setSaved(false), 2000);
+        }
+      }
+      return ok;
+    });
+  }, [adopt]);
+
+  const save = useCallback(
+    (next: AppConfig) => {
+      show(next);
+      return flush();
+    },
+    [show, flush],
+  );
 
   const setConfig = useCallback(
     (next: AppConfig) => {
-      setLocal(next);
-      pending.current = next;
+      show(next);
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => {
-        if (pending.current) void save(pending.current);
-      }, AUTOSAVE_MS);
+      timer.current = window.setTimeout(() => void flush(), AUTOSAVE_MS);
     },
-    [save],
+    [show, flush],
   );
 
-  // Al salir de la página no se pierde lo último que se cambió.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    void reload();
+    const onChange = () => void reload();
+    configListeners.add(onChange);
+    // Al cerrar la pestaña o salir de la página no se pierde lo último que se cambió.
+    const leave = () => {
       window.clearTimeout(timer.current);
-      if (pending.current) void api.put("/api/config", pending.current).catch(() => undefined);
-    },
-    [],
-  );
+      const patch = local.current && server.current ? mergePatch(server.current, local.current) : undefined;
+      if (patch === undefined || flight.current) return;
+      api.patchOnLeave("/api/config", patch);
+      server.current = local.current;
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      alive.current = false;
+      configListeners.delete(onChange);
+      window.removeEventListener("pagehide", leave);
+      window.clearTimeout(savedTimer.current);
+      if (flight.current) void flight.current.then(leave);
+      else leave();
+    };
+  }, [reload]);
 
   return { config, setConfig, save, reload, error, saved, saving };
 }

@@ -11,7 +11,15 @@ from pathlib import Path
 from gamepal.bus import EventBus
 from gamepal.config import AppConfig
 from gamepal.downloads import MB, FolderProgress, describe
-from gamepal.events import AnswerUpdate, ChatToggled, QuestionAsked, SpeakingChanged, SpeechStopped, StatusChanged
+from gamepal.events import (
+    AnswerUpdate,
+    ChatToggled,
+    QuestionAsked,
+    SpeakingChanged,
+    SpeechStopped,
+    StatusChanged,
+    VoiceState,
+)
 from gamepal.perception.vocabulary import Vocabulary
 from gamepal.voice.audio import Microphone, Speaker, tone
 from gamepal.voice.controller import VoiceController
@@ -25,6 +33,8 @@ from gamepal.voice.vad import EnergyVad, SileroVad, Vad
 log = logging.getLogger(__name__)
 
 FOLLOW_UP_QUESTION_BONUS = 3.0
+# Si pasado este tiempo no ha empezado a hablar, es que la respuesta no tenía nada que decir.
+FOLLOW_UP_SILENT_S = 1.5
 
 MAX_HOTWORDS = 60
 # Tamaño aproximado de cada modelo de Whisper (CTranslate2), para mostrar el progreso de la descarga.
@@ -119,6 +129,16 @@ class VoiceService:
         """Al acabar una respuesta a algo dicho en voz alta, se sigue escuchando unos segundos."""
         spoken: set[str] = set()  # preguntas hechas hablando, por id
         pending: float | None = None  # segundos de escucha cuando termine de hablar
+        silent: asyncio.TimerHandle | None = None
+
+        def quiet() -> None:
+            """Si al final no dijo nada (respuesta vacía), no llegará el aviso de que ha terminado de hablar."""
+            nonlocal pending
+            speech, controller = self.speech, self.controller
+            if pending is not None and controller is not None and not (speech is not None and speech.speaking):
+                controller.follow_up(pending)
+                pending = None
+
         topics = {"assistant.question", "assistant.answer", "voice.speaking", "voice.stopped"}
         async with self._bus.subscribe(topics) as sub:
             async for event in sub:
@@ -132,9 +152,13 @@ class VoiceService:
                     # Si la respuesta acaba en pregunta, se le da algo más de tiempo para pensar la respuesta.
                     window = seconds + (FOLLOW_UP_QUESTION_BONUS if event.text.rstrip().endswith("?") else 0)
                     # Se espera a que acabe de hablar: si se escuchara antes, se oiría a sí mismo como pregunta.
-                    speaking = self.speech is not None and "voice" in event.outputs and self.speech.speaking
-                    if speaking:
+                    # Con una respuesta de una sola frase puede que aún no haya empezado (la salida de voz recibe
+                    # este mismo evento, antes o después): se espera igual, y un momento más por si no habla.
+                    if self.speech is not None and "voice" in event.outputs:
                         pending = window
+                        if silent is not None:
+                            silent.cancel()
+                        silent = asyncio.get_running_loop().call_later(FOLLOW_UP_SILENT_S, quiet)
                     else:
                         controller.follow_up(window)
                 elif isinstance(event, SpeakingChanged) and not event.speaking and pending is not None:
@@ -155,6 +179,7 @@ class VoiceService:
     async def start(self, config: AppConfig) -> None:
         loop = asyncio.get_running_loop()
         wants_speech = "voice" in config.output.answers or config.voice.enabled
+        failure: Exception | None = None
         try:
             if wants_speech:
                 self.tts = await asyncio.to_thread(self._build_tts, config)
@@ -167,11 +192,15 @@ class VoiceService:
                 if config.voice.follow_up_seconds > 0:
                     seconds = config.voice.follow_up_seconds
                     self._tasks.append(asyncio.create_task(self._follow_ups(seconds), name="follow-up"))
-            self._start_hotkeys(config, loop)
-            self._status("ready", self._summary(config))
         except Exception as exc:
             log.exception("No se pudo iniciar la voz")
-            self._status("error", str(exc))
+            failure = exc
+        # Los atajos del chat y de silenciar no dependen del micrófono: se registran aunque la voz falle.
+        self._start_hotkeys(config, loop)
+        if failure is None:
+            self._status("ready", self._summary(config))
+        else:
+            self._status("error", str(failure))
 
     async def _start_input(self, config: AppConfig, loop: asyncio.AbstractEventLoop) -> None:
         voice = config.voice
@@ -205,6 +234,7 @@ class VoiceService:
             hotwords=self._hotwords,
             is_speaking=lambda: speech is not None and speech.speaking,
             cue=cue,
+            hush=speech.stop if speech is not None else (lambda: None),
         )
         self._tasks.append(asyncio.create_task(self.controller.run(), name="voice"))
         ptt = voice.push_to_talk
@@ -284,6 +314,11 @@ class VoiceService:
             self._mic = None
         if self.speech is not None:
             self.speech.stop()
+        if self.speaker is not None:
+            self.speaker.close()
+        if self.controller is not None:
+            # La GUI y el overlay se quedaban con el último estado («Te escucho…») al desactivar la voz.
+            self._bus.publish(VoiceState(state="off"))
         self.controller = None
         self.speech = None
         self.speaker = None

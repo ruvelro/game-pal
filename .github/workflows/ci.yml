@@ -73,7 +73,9 @@ jobs:
       - name: Vulnerabilidades conocidas (Python)
         run: |
           uv export --format requirements-txt --no-dev --all-extras --frozen --no-emit-project -q > requirements-audit.txt
-          uvx pip-audit -r requirements-audit.txt --require-hashes --disable-pip
+          # CVE-2026-137940 (pillow): una división en ImageMath puede tumbar el proceso. Ni game-pal ni sus
+          # dependencias usan ImageMath, y aún no hay versión corregida. Quitar la excepción cuando la haya.
+          uvx pip-audit -r requirements-audit.txt --require-hashes --disable-pip --ignore-vuln CVE-2026-137940
       - name: Vulnerabilidades conocidas (GUI)
         working-directory: ui
         run: npm audit --omit=dev --audit-level=high

@@ -93,7 +93,7 @@ class Controller:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.server: object | None = None
         self.daemon: object | None = None
-        self.url = ""
+        self.entry_url: Callable[[], str] | None = None
 
     def call(self, action: Callable[[], object]) -> None:
         loop = self.loop
@@ -140,7 +140,9 @@ async def _port_open(port: int) -> None:
         return
 
 
-async def _when_ready(daemon: Daemon, port: int, url: str, should_open: bool, dev_port: int | None) -> None:
+async def _when_ready(
+    daemon: Daemon, port: int, url: str, entry_url: Callable[[], str], should_open: bool, dev_port: int | None
+) -> None:
     """Cuando el servidor (y Vite, en desarrollo) responde: abre la GUI y avisa de lo que falta."""
     from gamepal.checks import blocking, daemon_checks
 
@@ -155,7 +157,7 @@ async def _when_ready(daemon: Daemon, port: int, url: str, should_open: bool, de
     # A stderr y nunca al fichero de registro: el token no debe quedar guardado en disco.
     _say(f"Abre la GUI con esta dirección (incluye tu token de sesión):\n  {url}")
     if should_open:
-        webbrowser.open(url)
+        webbrowser.open(entry_url())
     problems = blocking(await daemon_checks(daemon))
     if problems:
         _say("\nAntes de pedir consejo, falta esto:")
@@ -182,20 +184,23 @@ async def _serve(
         dev_port = _free_port(DEV_PORT)
         vite = ui_build.start_dev_server(dev, daemon_port=port, port=dev_port)
     url = f"http://127.0.0.1:{dev_port or port}/#token={token}"
+    # Al navegador no se le pasa el token (su línea de comandos es visible para otros usuarios del equipo),
+    # sino una dirección de un solo uso que el servidor cambia por él.
     app = create_app(
         daemon, token, port,
         shutdown=lambda: setattr(server, "should_exit", True),
-        show=lambda: webbrowser.open(url),
+        show=lambda: webbrowser.open(app.state.entry_url()),
+        gui_url=f"http://127.0.0.1:{dev_port}/" if dev_port else None,
     )  # fmt: skip
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False, ws_max_size=65536)
     )
     if controller is not None:
-        controller.loop, controller.server, controller.daemon, controller.url = (
+        controller.loop, controller.server, controller.daemon, controller.entry_url = (
             asyncio.get_running_loop(),
             server,
             daemon,
-            url,
+            app.state.entry_url,
         )
     _say(f"game-pal {__version__}: arrancando en http://127.0.0.1:{port}…")
     if dev_port is not None:
@@ -204,7 +209,7 @@ async def _serve(
     # Solo el puerto: el token nunca se escribe en disco.
     instance.write_text(json.dumps({"port": port}), encoding="utf-8")
     should_open = daemon.config.gui.open_browser if open_browser is None else open_browser
-    ready = asyncio.create_task(_when_ready(daemon, port, url, should_open, dev_port))
+    ready = asyncio.create_task(_when_ready(daemon, port, url, app.state.entry_url, should_open, dev_port))
     try:
         await server.serve()
     finally:
@@ -238,8 +243,8 @@ def _run_with_tray(paths: AppPaths, open_browser: bool | None) -> int:
             controller.call(d.resume if d.c.watcher and d.c.watcher.paused else d.pause)
 
     def open_gui() -> None:
-        if controller.url:
-            webbrowser.open(controller.url)
+        if controller.entry_url is not None:
+            webbrowser.open(controller.entry_url())
 
     def toggle_mute() -> None:
         d = daemon()

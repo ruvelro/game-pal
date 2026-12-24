@@ -17,7 +17,7 @@ export function useEngine(live: LiveState) {
     api
       .get<EngineStatus>("/api/engine")
       .then((data) => {
-        setEngine(data);
+        setEngine({ ...data, loaded_at: Date.now() / 1000 });
         setError(null);
       })
       .catch((e: Error) => setError(e.message));
@@ -25,6 +25,13 @@ export function useEngine(live: LiveState) {
   const finished = Object.values(live.downloads).filter((d) => ["done", "error", "cancelled"].includes(d.state)).length;
   const runtimeState = live.statuses.runtime?.state;
   useEffect(reload, [reload, finished, runtimeState]);
+  // Mientras descarga se vuelve a preguntar: si se pierde el aviso del final, la barra no se queda colgada.
+  const busy = engine?.busy ?? false;
+  useEffect(() => {
+    if (!busy) return;
+    const id = window.setInterval(reload, 3000);
+    return () => window.clearInterval(id);
+  }, [busy, reload]);
   return { engine, reload, error, setError };
 }
 
@@ -58,9 +65,15 @@ export function Progress({ item }: { item: DownloadProgress }) {
   );
 }
 
-/** Descargas en curso: primero lo que llega en vivo, si no, lo que informa el servidor. */
+/**
+ * Descargas en curso: lo que informa el servidor, con lo que haya llegado en vivo después encima.
+ * Lo que llegó en vivo antes de la última consulta ya está superado (terminó, o el servidor lo cuenta mejor).
+ */
 export function Downloads({ live, engine }: { live: LiveState; engine: EngineStatus | null }) {
-  const items = Object.keys(live.downloads).length ? Object.values(live.downloads) : (engine?.downloads ?? []);
+  const since = engine?.loaded_at ?? 0;
+  const byItem = new Map<string, DownloadProgress>((engine?.downloads ?? []).map((d) => [d.item, d]));
+  for (const item of Object.values(live.downloads)) if ((item.at ?? Infinity) >= since) byItem.set(item.item, item);
+  const items = [...byItem.values()];
   if (!items.length) return null;
   const busy = items.some((d) => ["queued", "running", "verifying"].includes(d.state));
   return (

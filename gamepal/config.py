@@ -231,6 +231,10 @@ class KnowledgeConfig(_Model):
     auto_refresh: bool = True
     # Antes de buscar, el modelo propone palabras clave (también traducidas al idioma de las fuentes).
     rewrite_queries: bool = True
+    # Buscar fichas al momento en la wiki que declara el perfil. Para ello se le envían palabras de la pregunta
+    # y de la pantalla, así que por defecto solo lo hacen los perfiles incluidos, cuyas wikis se conocen:
+    # «all» lo permite también a los perfiles añadidos por el jugador y «off» lo desactiva.
+    wiki_lookup: Literal["bundled", "all", "off"] = "bundled"
 
 
 class MemoryConfig(_Model):
@@ -238,6 +242,9 @@ class MemoryConfig(_Model):
     enabled: bool = False
     # Resúmenes de sesiones anteriores que se dan al modelo como contexto.
     sessions_in_context: int = Field(default=3, ge=0, le=10)
+    # Escribir en el registro (game-pal.log) el texto de las preguntas, las respuestas y lo que oye el
+    # micrófono, para revisar una partida. Desactivado, el registro solo guarda tiempos y tamaños.
+    log_conversations: bool = False
 
 
 class GuiConfig(_Model):

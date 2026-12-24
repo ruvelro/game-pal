@@ -9,8 +9,26 @@ function when(timestamp: number | null): string {
   return new Date(timestamp * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
 }
 
-function SourceRow({ source, live, onChange }: { source: KnowledgeSource; live: LiveState; onChange: () => void }) {
-  const progress = live.knowledge[source.id];
+// Lo que acepta el servidor en una sola subida.
+const MAX_FILES = 20;
+
+function SourceRow({
+  source,
+  live,
+  profile,
+  loadedAt,
+  onChange,
+}: {
+  source: KnowledgeSource;
+  live: LiveState;
+  profile: string | undefined;
+  loadedAt: number;
+  onChange: () => void;
+}) {
+  // El progreso en vivo solo vale si es de este perfil y posterior a la lista: si no, manda lo que dice el servidor.
+  const seen = live.knowledge[source.id];
+  const progress =
+    seen && (profile === undefined || seen.profile === profile) && (seen.at ?? Infinity) >= loadedAt ? seen : undefined;
   const status = progress && progress.state !== "ready" && progress.state !== "error" ? progress.state : source.status;
   const busy = status === "running" || status === "queued";
   const label = source.kind === "file" ? source.location.replace(/^file:/, "📄 ") : source.location;
@@ -70,7 +88,12 @@ function Search() {
   return (
     <Card title={t("kn.search")}>
       <form className="ask" onSubmit={submit}>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("kn.search.placeholder")} />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("kn.search.placeholder")}
+          aria-label={t("kn.search")}
+        />
         <button className="primary" disabled={!query.trim()}>
           {t("home.ask.send")}
         </button>
@@ -95,6 +118,7 @@ function Search() {
 
 export function Knowledge({ live }: { live: LiveState }) {
   const [info, setInfo] = useState<KnowledgeInfo | null>(null);
+  const [loadedAt, setLoadedAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [depth, setDepth] = useState(1);
@@ -107,12 +131,19 @@ export function Knowledge({ live }: { live: LiveState }) {
       .get<KnowledgeInfo>("/api/knowledge")
       .then((data) => {
         setInfo(data);
-        setError(null);
+        setLoadedAt(Date.now() / 1000);
       })
       .catch((e: Error) => setError(e.message));
   }, []);
 
   useEffect(load, [load]);
+  // Con algo en marcha se vuelve a preguntar: si se pierde el aviso del final, no se queda «en curso».
+  const working = info?.sources.some((s) => s.status === "running" || s.status === "queued") ?? false;
+  useEffect(() => {
+    if (!working) return;
+    const id = window.setInterval(load, 5000);
+    return () => window.clearInterval(id);
+  }, [working, load]);
   // Recarga la lista cuando una fuente termina.
   const finished = Object.values(live.knowledge).filter((p) => p.state === "ready" || p.state === "error").length;
   useEffect(load, [finished, load]);
@@ -122,6 +153,7 @@ export function Knowledge({ live }: { live: LiveState }) {
     setError(null);
     try {
       await api.post("/api/knowledge/sources", { url, depth, max_pages: maxPages });
+      setError(null);
       setUrl("");
       load();
     } catch (e) {
@@ -130,17 +162,21 @@ export function Knowledge({ live }: { live: LiveState }) {
   };
 
   const upload = async () => {
-    const list = files.current?.files;
-    if (!list || list.length === 0) return;
-    setError(null);
+    const list = Array.from(files.current?.files ?? []);
+    if (list.length === 0) return;
+    // El servidor admite 20 por subida y descarta el resto sin decirlo: se avisa aquí.
+    setError(list.length > MAX_FILES ? t("kn.files.limit") : null);
     try {
-      await api.upload("/api/knowledge/upload", list);
-      if (files.current) files.current.value = "";
+      await api.upload("/api/knowledge/upload", list.slice(0, MAX_FILES));
       load();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      // Se vacía siempre: si no, volver a elegir el mismo fichero tras un fallo no hace nada.
+      if (files.current) files.current.value = "";
     }
   };
+  const pagesOk = Number.isInteger(maxPages) && maxPages >= 1 && maxPages <= 2000;
 
   const knowledge = config?.knowledge;
   const update = (patch: Partial<AppConfig["knowledge"]>) =>
@@ -169,7 +205,7 @@ export function Knowledge({ live }: { live: LiveState }) {
         <Card title={t("kn.add")}>
           <form onSubmit={addUrl}>
             <Field label={t("kn.url")}>
-              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" spellCheck={false} />
+              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" maxLength={2000} spellCheck={false} />
             </Field>
             <div className="two-col tight">
               <Field label={t("kn.depth")} hint={t("kn.depth.hint")}>
@@ -186,18 +222,18 @@ export function Knowledge({ live }: { live: LiveState }) {
                   type="number"
                   min={1}
                   max={2000}
-                  value={maxPages}
-                  onChange={(e) => setMaxPages(Number(e.target.value))}
+                  value={Number.isNaN(maxPages) ? "" : maxPages}
+                  onChange={(e) => setMaxPages(e.target.value === "" ? NaN : Number(e.target.value))}
                 />
               </Field>
             </div>
-            <button className="primary" disabled={!/^https?:\/\/.+\..+/.test(url)}>
+            <button className="primary" disabled={!/^https?:\/\/.+\..+/.test(url) || !pagesOk}>
               {t("kn.add.button")}
             </button>
           </form>
         </Card>
         <Card title={t("kn.files")}>
-          <Field label="" hint={t("kn.files.hint")}>
+          <Field label={t("kn.files.label")} hint={t("kn.files.hint")}>
             <input ref={files} type="file" multiple accept=".md,.markdown,.txt,.html,.htm,.pdf" onChange={() => void upload()} />
           </Field>
         </Card>
@@ -216,7 +252,14 @@ export function Knowledge({ live }: { live: LiveState }) {
           <table className="candidates sources-table">
             <tbody>
               {info?.sources.map((source) => (
-                <SourceRow key={source.id} source={source} live={live} onChange={load} />
+                <SourceRow
+                  key={source.id}
+                  source={source}
+                  live={live}
+                  profile={config?.profile}
+                  loadedAt={loadedAt}
+                  onChange={load}
+                />
               ))}
             </tbody>
           </table>

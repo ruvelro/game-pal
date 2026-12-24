@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type EvidenceSnapshot, type ProfileInfo, type ProfileSummary, type ProfileTest, type WindowSummary } from "../api";
+import { ApiError, api, type EvidenceSnapshot, type ProfileInfo, type ProfileSummary, type ProfileTest, type WindowSummary } from "../api";
 import { ScreenData } from "../components/ScreenData";
-import { Card, Field, PageHeader, SaveStatus } from "../components/ui";
+import { Card, Field, LoadError, PageHeader, SaveStatus } from "../components/ui";
 import { LANGUAGES, t } from "../i18n";
 import { useConfig } from "../store";
 
@@ -17,7 +17,8 @@ function ProfileTester() {
       setResult(await api.post<ProfileTest>("/api/profile/test"));
     } catch (e) {
       setResult(null);
-      setError((e as Error).message);
+      // 409: aún no hay ninguna lectura de pantalla. Se explica en el idioma de la interfaz.
+      setError(e instanceof ApiError && e.status === 409 ? t("game.test.empty") : (e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -28,14 +29,14 @@ function ProfileTester() {
       <button onClick={() => void run()} disabled={busy}>
         {t("game.test.run")}
       </button>
-      {error && <p className="muted">{error.includes("lectura") ? t("game.test.empty") : error}</p>}
+      {error && <p className="muted">{error}</p>}
       {result && (
         <div className="test-result">
           <p>
             <span className="muted small">{t("game.test.result")}: </span>
             <strong>{result.screen ?? "—"}</strong>{" "}
             <span className="muted small">
-              {Math.round(result.confidence * 100)} % · {result.lines} líneas
+              {Math.round(result.confidence * 100)} % · {result.lines} {t("game.test.lines")}
             </span>
           </p>
           <ScreenData data={result.data} />
@@ -64,7 +65,7 @@ function ProfileTester() {
 }
 
 export function Game() {
-  const { config, setConfig, error, saved, saving } = useConfig();
+  const { config, setConfig, reload, error, saved, saving } = useConfig();
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [windows, setWindows] = useState<WindowSummary[]>([]);
   const [info, setInfo] = useState<ProfileInfo | null>(null);
@@ -102,15 +103,16 @@ export function Game() {
     if (saved) loadInfo();
   }, [saved, loadInfo]);
 
-  if (!config) return null;
+  if (!config) return <LoadError error={error} />;
   const selected = profiles.find((p) => p.id === config.profile);
   const gameDir = config.game_dirs[config.profile] ?? "";
   const saveDir = config.save_dirs[config.profile] ?? "";
   const trust = async () => {
     await api.post("/api/profile/trust");
+    // La confianza se guarda en la configuración del servidor: se recarga para no pisarla con el siguiente cambio.
+    await reload();
     loadInfo();
   };
-
 
   return (
     <>
