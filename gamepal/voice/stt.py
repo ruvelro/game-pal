@@ -44,6 +44,18 @@ def _without_pyav() -> None:
     sys.modules["av"] = stub
 
 
+def whisper_revision(model: str) -> str | None:
+    """La revisión fija del modelo, si es uno de los conocidos: así no cambia lo que se descarga.
+
+    Un modelo ya descargado por una versión anterior se reutiliza si es esa misma revisión.
+    """
+    from faster_whisper.utils import _MODELS
+
+    from gamepal.voice.models import WHISPER_REVISIONS
+
+    return WHISPER_REVISIONS.get(_MODELS.get(model, model))
+
+
 class WhisperStt:
     """faster-whisper en CPU (int8) o GPU. El modelo se descarga de Hugging Face la primera vez."""
 
@@ -52,7 +64,9 @@ class WhisperStt:
         from faster_whisper import WhisperModel
 
         self.name = f"whisper-{model}"
-        self._model: Any = WhisperModel(model, device="auto", compute_type="int8", download_root=download_root)
+        self._model: Any = WhisperModel(
+            model, device="auto", compute_type="int8", download_root=download_root, revision=whisper_revision(model)
+        )
         self._lock = threading.Lock()
 
     def transcribe(self, audio: Audio, language: str | None, hotwords: str | None = None) -> str:

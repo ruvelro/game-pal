@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +74,16 @@ def line(text: str, x: float, y: float, w: float = 0.15, h: float = 0.04, confid
     from gamepal.events import Box
 
     return TextLine(text=text, confidence=confidence, box=Box(x=x, y=y, width=w, height=h))
+
+
+@pytest.fixture(autouse=True)
+def _spanish_texts() -> Iterator[None]:
+    """Los textos del servidor salen en español, sea cual sea el idioma del equipo que pasa las pruebas."""
+    from gamepal import texts
+
+    texts.set_interface("es")
+    yield
+    texts.set_interface(None)
 
 
 @pytest.fixture(autouse=True)

@@ -21,6 +21,7 @@ import numpy as np
 from gamepal.knowledge.embed import Vectors
 from gamepal.knowledge.extract import Chunk
 from gamepal.perception.text import normalize
+from gamepal.storage import open_database
 
 SCHEMA_VERSION = 1
 RRF_K = 60
@@ -112,17 +113,20 @@ class Hit:
 
 class KnowledgeStore:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.execute("PRAGMA journal_mode = WAL")
-        self._db.executescript(SCHEMA)
-        self._db.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema', ?), ('revision', '0')", (str(SCHEMA_VERSION),)
-        )
+
+        def setup(db: sqlite3.Connection) -> None:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(SCHEMA)
+            db.execute(
+                "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema', ?), ('revision', '0')",
+                (str(SCHEMA_VERSION),),
+            )
+
+        # Sin repaso completo al abrir: esta base puede pesar cientos de megas y se puede volver a descargar.
+        self._db = open_database(path, setup, check=False)
         self._vectors: tuple[str, str, np.ndarray, np.ndarray] | None = None  # (revisión, modelo, ids, matriz)
 
     def close(self) -> None:

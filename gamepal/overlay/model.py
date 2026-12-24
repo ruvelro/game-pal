@@ -26,6 +26,10 @@ CHAT_HISTORY = 12
 CHAT_WIDTH = 560
 
 
+# Clase de ventana (WM_CLASS) del overlay en X11: la captura la usa para borrar estas ventanas de lo que lee.
+OVERLAY_CLASS = "GamepalOverlay"
+
+
 @dataclass(frozen=True, slots=True)
 class Rect:
     left: int

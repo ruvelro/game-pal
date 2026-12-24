@@ -15,6 +15,11 @@ Arreglos de una auditoría completa del proyecto.
 - Un error al guardar una clave ya no la muestra en pantalla.
 - Las expresiones regulares de un perfil no pueden dejar colgado el programa; un guardado dañado deja de releerse sin fin.
 - pypdf 7.4.2 y Vite 8.4.6, con sus arreglos de seguridad.
+- La descarga de conocimiento se conecta a la dirección que ha comprobado: un nombre que cambia de dirección a media descarga ya no la lleva a tu equipo ni a tu red.
+- La clave de tu servidor de modelos solo se envía al servidor para el que la guardaste. Si cambias la dirección, hay que escribirla otra vez.
+- En Linux, otro usuario del equipo no puede usar el enlace con el que se abre el navegador ni pedir que se abra.
+- Las voces de Piper y los modelos de Whisper se descargan de una revisión fija; las voces recomendadas, además, con su hash.
+- Los datos de Stardew Valley que vienen de su wiki llevan su licencia (CC BY-NC-SA 3.0) y su atribución.
 
 ### Para jugar
 
@@ -25,6 +30,12 @@ Arreglos de una auditoría completa del proyecto.
 - Al cambiar de juego no se arrastra la pantalla ni la conversación del anterior.
 - Leer la pantalla en 4K o Retina ya no frena la voz ni las respuestas.
 - Una descarga de wiki interrumpida al cerrar se retoma sola.
+- Una base de datos dañada (un apagón, un disco lleno) ya no impide arrancar: se aparta y se empieza con una nueva.
+- En Linux, game-pal ya no lee sus propias respuestas del overlay.
+- En Windows, la voz del sistema pronuncia bien tildes y eñes, habla en el idioma de las respuestas y no abre una ventana en cada frase.
+- Con la interfaz en inglés, lo que falta para empezar, la prueba de conexión y los errores salen en inglés.
+- El coste se calcula también para modelos con fecha en el nombre.
+- Dos ajustes nuevos en la GUI: guardar el texto de las conversaciones en el registro (Memoria) y buscar fichas en la wiki de un perfil añadido por ti (Conocimiento).
 - En la GUI: atajos con Esc y flechas, aviso de sesión caducada, «Probar voz» dice por qué no suena, y el asistente no cambia a la nube solo por mirar su pestaña.
 
 ## 0.1.1

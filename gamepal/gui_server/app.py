@@ -24,7 +24,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from gamepal import __version__
+from gamepal import __version__, texts
 from gamepal.autodetect import pick_model
 from gamepal.checks import blocking, daemon_checks, discover_servers
 from gamepal.config import AppConfig
@@ -42,7 +42,14 @@ from gamepal.providers import LocalOpenAIProvider, Message, ProviderError
 from gamepal.providers.hub import model_for
 from gamepal.runtime.llama import EngineError
 from gamepal.runtime.setup import apply_tier
-from gamepal.security import UnsafeUrlError, allowed_host_header, is_loopback_host, tokens_match, validate_model_server
+from gamepal.security import (
+    UnsafeUrlError,
+    allowed_host_header,
+    is_loopback_host,
+    other_local_user,
+    tokens_match,
+    validate_model_server,
+)
 from gamepal.system import can_open_settings, open_settings, total_memory_gb
 from gamepal.ui_build import STATIC_DIR
 from gamepal.voice.audio import list_devices, measure_input, play_test_tone
@@ -110,7 +117,14 @@ class SecurityHeaders(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         refused = self._refuse(request)
-        response = refused if refused is not None else await call_next(request)
+        if refused is not None:
+            response = refused
+        else:
+            # La interfaz dice en qué idioma está: en ese salen las comprobaciones y los errores explicados.
+            path = request.url.path
+            asked = texts.pick(request.headers.get("accept-language")) if path.startswith("/api/") else None
+            with texts.using(asked, remember=not path.startswith("/api/instance")):
+                response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
             f"connect-src 'self' ws://127.0.0.1:{self.port} ws://localhost:{self.port}; "
@@ -237,8 +251,15 @@ def create_app(
 
     app.state.entry_url = entry_url
 
+    def foreign(request: Request) -> bool:
+        """En Linux, si la petición la hace otro usuario del equipo (el puerto local es de todos)."""
+        return other_local_user(request.client.port if request.client else None, port)
+
     @app.get("/api/instance/open/{code}")
-    async def instance_open(code: str) -> Response:
+    async def instance_open(code: str, request: Request) -> Response:
+        if foreign(request):
+            # Otro usuario leyó el enlace en la lista de procesos: no lo gasta ni recibe el token.
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "No permitido")
         expires = entry_codes.pop(code, None)
         if expires is None or expires < time.monotonic():
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Este enlace ya se usó o ha caducado")
@@ -253,7 +274,7 @@ def create_app(
     @app.post("/api/instance/show")
     async def instance_show(request: Request) -> dict[str, bool]:
         # Un navegador siempre manda Origin en un POST entre sitios: así una web no puede usarlo.
-        if request.headers.get("origin") is not None or show is None:
+        if request.headers.get("origin") is not None or show is None or foreign(request):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "No permitido")
         now = time.monotonic()
         if now - last_show[0] < 2:
@@ -613,6 +634,8 @@ def create_app(
     @app.get("/api/providers", dependencies=auth)
     async def providers_info() -> dict[str, Any]:
         configured = await asyncio.to_thread(daemon.secrets.configured)
+        # Una clave guardada para otro servidor no cuenta: al de ahora no se le envía.
+        configured["server"] = configured["server"] and daemon.config.provider.key_applies()
         return {
             "keys": configured,
             "routing": daemon.config.routing.model_dump(),
@@ -628,6 +651,8 @@ def create_app(
             await asyncio.to_thread(daemon.secrets.set, name, body.key)  # type: ignore[arg-type]
         except SecretStoreError as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        if name == "server":
+            await daemon.bind_server_key()
         await daemon.refresh_providers()
         return {"configured": True}
 
@@ -636,6 +661,8 @@ def create_app(
         if name not in KEYS:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Proveedor desconocido")
         await asyncio.to_thread(daemon.secrets.delete, name)  # type: ignore[arg-type]
+        if name == "server":
+            await daemon.bind_server_key(False)
         await daemon.refresh_providers()
         return {"configured": False}
 
@@ -686,9 +713,10 @@ def create_app(
             url = validate_model_server(url)
         except UnsafeUrlError as exc:
             return address_failed(url, str(exc)).model_dump()
-        # La clave guardada es del servidor configurado: no se manda a otra dirección que solo se está probando.
-        same = urlsplit(url).netloc == urlsplit(config.provider.base_url).netloc
-        saved: str | None = await asyncio.to_thread(daemon.secrets.get, "server") if same else None
+        # La clave guardada es de un servidor concreto: no se manda a otra dirección que solo se está probando.
+        saved: str | None = None
+        if config.provider.key_applies(url):
+            saved = await asyncio.to_thread(daemon.secrets.get, "server")
         key = body.key.strip() or saved
         remote = not is_loopback_host(urlsplit(url).hostname)
         provider = LocalOpenAIProvider(url, model, api_key=key, timeout=config.provider.timeout_seconds)

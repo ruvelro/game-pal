@@ -497,12 +497,14 @@ function ModelStep({
   setConfig,
   save,
   reload,
+  stored,
   live,
 }: {
   config: AppConfig;
   setConfig: SetConfig;
   save: Save;
   reload: () => Promise<unknown>;
+  stored: () => AppConfig | null;
   live: LiveState;
 }) {
   const initial: Mode | null =
@@ -532,10 +534,19 @@ function ModelStep({
         : config.provider;
     setConfig({ ...config, provider, routing: { reasoning: local, fast: local, vision: local } });
   };
+  // Al dejar «servidor propio», una dirección a medio escribir que el servidor no ha aceptado no se arrastra
+  // a los otros modos (donde no se ve y bloquearía «Siguiente»): se vuelve a la última guardada.
+  const leaveExternal = (next: Mode) => {
+    setMode(next);
+    const base_url = stored()?.provider.base_url;
+    if (base_url !== undefined && base_url !== config.provider.base_url) {
+      setConfig({ ...config, provider: { ...config.provider, base_url } });
+    }
+  };
   const OPTIONS: Array<[Mode, Key, () => void]> = [
-    ["managed", "setup.model.managed", () => setMode("managed")],
+    ["managed", "setup.model.managed", () => leaveExternal("managed")],
     ["external", "setup.model.external", toExternal],
-    ["cloud", "setup.model.cloud", () => setMode("cloud")],
+    ["cloud", "setup.model.cloud", () => leaveExternal("cloud")],
   ];
   const hint: Record<Mode, Key> = {
     managed: "setup.engine.managed.hint",
@@ -713,7 +724,7 @@ function VoiceStep({
 }
 
 export function Setup({ live, onDone }: { live: LiveState; onDone: () => void }) {
-  const { config, setConfig, save, reload, error } = useConfig();
+  const { config, setConfig, save, reload, stored, error } = useConfig();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
   if (!config) {
@@ -770,7 +781,7 @@ export function Setup({ live, onDone }: { live: LiveState; onDone: () => void })
       <StatusDownloads live={live} />
       <section className="card setup-card">
         {step === 0 && <GameStep config={config} setConfig={setConfig} reload={reload} />}
-        {step === 1 && <ModelStep {...props} reload={reload} live={live} />}
+        {step === 1 && <ModelStep {...props} reload={reload} stored={stored} live={live} />}
         {step === 2 && <CheckStep live={live} />}
         {step === 3 && <VoiceStep {...props} live={live} />}
       </section>

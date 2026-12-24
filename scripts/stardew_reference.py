@@ -59,6 +59,7 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "profiles" / "stardew-valley"
 HEADER = (
     "# Generado con scripts/stardew_reference.py desde la wiki oficial. No lo edites a mano: vuelve a\n"
     "# ejecutar el script. El asistente usa estos datos como exactos para no inventar tiempos, fechas ni precios.\n"
+    "# Datos de Stardew Valley Wiki (https://stardewvalleywiki.com), con licencia CC BY-NC-SA 3.0: ver LICENSE.md.\n"
 )
 
 

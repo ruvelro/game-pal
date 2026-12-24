@@ -47,7 +47,44 @@ SILERO_VAD = Artifact(
     min_bytes=1_000_000,
 )
 
-PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+# Revisión fija del catálogo de voces: lo que se descarga no cambia aunque cambie el repositorio.
+PIPER_REVISION = "97f2183611472245675bc257b5849a85ad0e853e"
+PIPER_BASE = f"https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REVISION}"
+
+# SHA-256 de las voces recomendadas en esa revisión. El resto de voces del catálogo se fían de la revisión.
+PIPER_SHA256 = {
+    "es_ES-davefx-medium": "d2c9224e122321aac3c33343957fff4d0f465226cb74c66b0f520ca3f8c0dd07",
+    "en_US-lessac-medium": "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+    "fr_FR-siwis-medium": "b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef",
+    "de_DE-thorsten-medium": "fd270eb3d1ebf91d763f8a0f949b1b1bebdfefaea18c3aaf8577dd34536e064f",
+    "it_IT-paola-medium": "f9b8658aa8c01f8280aa88488f6e7643a639b6225a81514c40440a01f6364a20",
+    "pt_BR-faber-medium": "75e913eb463db0b6ac7ddf68d3e4c9ac19ace36dc3b710a81039b448352b8ffc",
+    "pl_PL-gosia-medium": "d322ded1f1daffeab41bbacd43d6f62ac83a4a5d4d63a297aa39f345f506b358",
+    "ru_RU-irina-medium": "4b728cb782e535c3042df35a7f29c08a720e72ceb3ad681d5bc786db4011fadd",
+    "zh_CN-huayan-medium": "9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d",
+    "nl_NL-mls-medium": "88312e0fbf505b87caf2373d94c1384892e86b1bf2ee482cf65dc8ba179cc7d3",
+}
+
+# Revisión fija de cada modelo de Whisper (repositorios de faster-whisper en Hugging Face).
+WHISPER_REVISIONS = {
+    "Systran/faster-whisper-tiny.en": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+    "Systran/faster-whisper-tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
+    "Systran/faster-whisper-base.en": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+    "Systran/faster-whisper-base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "Systran/faster-whisper-small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "Systran/faster-whisper-small": "536b0662742c02347bc0e980a01041f333bce120",
+    "Systran/faster-whisper-medium.en": "a29b04bd15381511a9af671baec01072039215e3",
+    "Systran/faster-whisper-medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+    "Systran/faster-whisper-large-v1": "b07c8d4be0be90092aa01a29c975077acb8d15c9",
+    "Systran/faster-whisper-large-v2": "f0fe81560cb8b68660e564f55dd99207059c092e",
+    "Systran/faster-whisper-large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+    "Systran/faster-distil-whisper-large-v2": "fe9b404fc56de3f7c38606ef9ba6fd83526d05e4",
+    "Systran/faster-distil-whisper-medium.en": "80ddfce281f77766d8943d63109199fc8145dfa5",
+    "Systran/faster-distil-whisper-small.en": "ef77d90526ccd62cde3808ee70626a01e5cf83e4",
+    "Systran/faster-distil-whisper-large-v3": "c3058b475261292e64a0412df1d2681c06260fab",
+    "distil-whisper/distil-large-v3.5-ct2": "9793ccc07920e0f830e1dba0343efcdf0ef8c903",
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+}
 
 # Voz recomendada por idioma (catálogo oficial de Piper).
 PIPER_DEFAULT_VOICES = {
@@ -72,7 +109,7 @@ def piper_artifacts(voice: str) -> tuple[Artifact, Artifact]:
     locale, speaker, quality = parts
     folder = f"{PIPER_BASE}/{locale.split('_')[0]}/{locale}/{speaker}/{quality}"
     return (
-        Artifact(f"piper/{voice}.onnx", f"{folder}/{voice}.onnx", min_bytes=1_000_000),
+        Artifact(f"piper/{voice}.onnx", f"{folder}/{voice}.onnx", PIPER_SHA256.get(voice), min_bytes=1_000_000),
         Artifact(f"piper/{voice}.onnx.json", f"{folder}/{voice}.onnx.json", min_bytes=200),
     )
 

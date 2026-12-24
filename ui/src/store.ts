@@ -220,7 +220,11 @@ export function useConfig() {
     if (flight.current) return flight.current.then(() => flush());
     const sent = local.current;
     const patch = sent && server.current ? mergePatch(server.current, sent) : undefined;
-    if (!sent || patch === undefined) return Promise.resolve(true);
+    if (!sent || patch === undefined) {
+      // Nada pendiente: un error de un guardado anterior (algo no válido que ya se ha deshecho) deja de contar.
+      if (sent && alive.current) setError(null);
+      return Promise.resolve(true);
+    }
     setError(null);
     setSaved(false);
     setSaving(true);
@@ -294,5 +298,8 @@ export function useConfig() {
     };
   }, [reload]);
 
-  return { config, setConfig, save, reload, error, saved, saving };
+  /** Lo último que el servidor dio por bueno: sirve para deshacer algo escrito a medias que no es válido. */
+  const stored = useCallback(() => server.current, []);
+
+  return { config, setConfig, save, reload, stored, error, saved, saving };
 }

@@ -199,10 +199,22 @@ class SystemTts:
             return ["say", "-r", str(round(185 * self._rate)), "-f", "-"]
         if sys.platform == "win32":
             rate = max(-10, min(10, round((self._rate - 1) * 10)))
+            # El idioma solo llega al script si es un código (es, pt-BR): nunca texto libre.
+            culture = self._language if re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?", self._language) else ""
+            pick = (
+                "try{$s.SelectVoiceByHints('NotSet','NotSet',0,"
+                f"[Globalization.CultureInfo]::GetCultureInfo('{culture}'))}}catch{{}};"
+                if culture
+                else ""
+            )
+            # El texto se lee de la entrada como UTF-8: [Console]::In usa la página de códigos de la consola
+            # y estropea tildes y eñes.
             script = (
                 "Add-Type -AssemblyName System.Speech;"
                 "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-                f"$s.Rate={rate};$s.Speak([Console]::In.ReadToEnd())"
+                f"{pick}$s.Rate={rate};"
+                "$r=New-Object IO.StreamReader([Console]::OpenStandardInput(),[Text.Encoding]::UTF8);"
+                "$s.Speak($r.ReadToEnd())"
             )
             return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
         for tool in ("spd-say", "espeak-ng", "espeak"):
@@ -221,7 +233,12 @@ class SystemTts:
         with self._lock:
             # El texto va por la entrada estándar: nunca se interpreta como argumento ni como código.
             self._process = subprocess.Popen(  # noqa: S603
-                self._command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                self._command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                # En Windows, sin esto PowerShell abre una ventana de consola encima del juego en cada frase.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         process = self._process
         try:

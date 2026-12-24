@@ -110,7 +110,8 @@ class ProviderHub:
         return LocalOpenAIProvider(
             cfg.provider.base_url,
             cfg.provider.model,
-            api_key=self._secret("server"),
+            # La clave es del servidor para el que se guardó: si la dirección cambia, no se le manda al nuevo.
+            api_key=self._secret("server") if cfg.provider.key_applies() else None,
             timeout=cfg.provider.timeout_seconds,
         )
 

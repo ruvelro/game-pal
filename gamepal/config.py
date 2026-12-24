@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -64,6 +65,17 @@ class ProviderConfig(_Model):
     # Modelo pequeño y rápido para decidir cómo responder y para respuestas breves. Vacío: no se usa.
     fast_model: str = ""
     timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    # Servidor (nombre y puerto) para el que se guardó la clave: no se envía a ningún otro. La clave en sí
+    # vive en el almacén de credenciales del sistema.
+    key_host: str = ""
+
+    def server_host(self) -> str:
+        return urlsplit(self.base_url).netloc.lower()
+
+    def key_applies(self, url: str | None = None) -> bool:
+        """Si la clave guardada es de ese servidor (por defecto, del configurado)."""
+        host = urlsplit(url).netloc.lower() if url is not None else self.server_host()
+        return bool(self.key_host) and host == self.key_host
 
 
 class RuntimeConfig(_Model):
