@@ -34,7 +34,7 @@ Arreglos de una auditoría completa del proyecto.
 - Una base de datos dañada (un apagón, un disco lleno) ya no impide arrancar: se aparta y se empieza con una nueva.
 - En Linux, game-pal ya no lee sus propias respuestas del overlay.
 - En Windows, la voz del sistema pronuncia bien tildes y eñes, habla en el idioma de las respuestas y no abre una ventana en cada frase.
-- Con la interfaz en inglés, lo que falta para empezar, la prueba de conexión y los errores salen en inglés.
+- Con la interfaz en inglés, lo que falta para empezar, la prueba de conexión, los errores y los avisos de estado salen en inglés; la línea de comandos sigue el idioma del sistema.
 - El coste se calcula también para modelos con fecha en el nombre.
 - Dos ajustes nuevos en la GUI: guardar el texto de las conversaciones en el registro (Memoria) y buscar fichas en la wiki de un perfil añadido por ti (Conocimiento).
 - En la GUI: atajos con Esc y flechas, aviso de sesión caducada, «Probar voz» dice por qué no suena, y el asistente no cambia a la nube solo por mirar su pestaña.

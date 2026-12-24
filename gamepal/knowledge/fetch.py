@@ -22,6 +22,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 from gamepal import __version__
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ def _addresses(host: str) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise FetchError(f"No se encuentra el servidor {host}") from exc
+        raise FetchError(tr(f"No se encuentra el servidor {host}", f"The server {host} cannot be found")) from exc
     found: list[str] = []
     for info in infos:
         address = ipaddress.ip_address(str(info[4][0]).split("%")[0])
@@ -126,11 +127,18 @@ class Fetcher:
         """El host de una dirección admitida y, si se fija la conexión, la IP pública a la que conectar."""
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
-            raise FetchError(f"Solo se admiten direcciones http(s): {url}")
+            raise FetchError(
+                tr(f"Solo se admiten direcciones http(s): {url}", f"Only http(s) addresses are accepted: {url}")
+            )
         if parts.username or parts.password:
-            raise FetchError("La dirección no puede llevar credenciales")
+            raise FetchError(tr("La dirección no puede llevar credenciales", "The address cannot carry credentials"))
         host = parts.hostname
-        refused = FetchError(f"{host} no es una dirección pública; por seguridad no se descarga")
+        refused = FetchError(
+            tr(
+                f"{host} no es una dirección pública; por seguridad no se descarga",
+                f"{host} is not a public address; for safety it is not downloaded",
+            )
+        )
         if self._pin:
             addresses = await asyncio.to_thread(_addresses, host)
             if not addresses:
@@ -158,7 +166,12 @@ class Fetcher:
         except ValueError:
             return
         if not public:
-            raise FetchError(f"{urlsplit(url).hostname} no es una dirección pública; por seguridad no se descarga")
+            raise FetchError(
+                tr(
+                    f"{urlsplit(url).hostname} no es una dirección pública; por seguridad no se descarga",
+                    f"{urlsplit(url).hostname} is not a public address; for safety it is not downloaded",
+                )
+            )
 
     async def _polite(self, host: str) -> None:
         lock = self._locks.setdefault(host, asyncio.Lock())
@@ -191,7 +204,9 @@ class Fetcher:
     async def fetch(self, url: str, *, etag: str | None = None, last_modified: str | None = None) -> Page:
         await self._check_host(url)  # antes que robots.txt: el motivo del rechazo es la dirección
         if not await self.allowed(url):
-            raise FetchError(f"robots.txt no permite descargar {url}")
+            raise FetchError(
+                tr(f"robots.txt no permite descargar {url}", f"robots.txt does not allow downloading {url}")
+            )
         headers = {}
         if etag:
             headers["If-None-Match"] = etag
@@ -203,12 +218,14 @@ class Fetcher:
         """Una respuesta JSON (la API de una wiki), con las mismas protecciones que una página."""
         await self._check_host(url)  # antes que robots.txt: el motivo del rechazo es la dirección
         if not await self.allowed(url):
-            raise FetchError(f"robots.txt no permite descargar {url}")
+            raise FetchError(
+                tr(f"robots.txt no permite descargar {url}", f"robots.txt does not allow downloading {url}")
+            )
         page = await self._get(url, max_bytes=max_bytes, accept_any=True, robots=True)
         try:
             return json.loads(page.body)
         except ValueError as exc:
-            raise FetchError(f"Respuesta no válida de {url}") from exc
+            raise FetchError(tr(f"Respuesta no válida de {url}", f"Invalid reply from {url}")) from exc
 
     async def _get(
         self,
@@ -235,7 +252,9 @@ class Fetcher:
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location:
-                            raise FetchError(f"Redirección sin destino en {current}")
+                            raise FetchError(
+                                tr(f"Redirección sin destino en {current}", f"Redirect without a target at {current}")
+                            )
                         following = urljoin(current, location)
                         # El robots.txt que vale es el del sitio al que se acaba llegando.
                         moved = urlsplit(following)[:2] != urlsplit(current)[:2]
@@ -243,7 +262,12 @@ class Fetcher:
                         if robots and moved:
                             await self._check_host(current)
                         if robots and moved and not await self.allowed(current):
-                            raise FetchError(f"robots.txt no permite descargar {current}")
+                            raise FetchError(
+                                tr(
+                                    f"robots.txt no permite descargar {current}",
+                                    f"robots.txt does not allow downloading {current}",
+                                )
+                            )
                         continue
                     if response.status_code == 304:
                         sent = headers or {}
@@ -251,20 +275,34 @@ class Fetcher:
                     if response.headers.get("cf-mitigated") == "challenge":
                         # El sitio pide una comprobación de navegador. No se intenta saltar: se dice tal cual.
                         raise FetchError(
-                            f"{host} solo deja entrar a navegadores (comprobación anti-bots): no se puede descargar",
+                            tr(
+                                f"{host} solo deja entrar a navegadores (comprobación anti-bots): "
+                                "no se puede descargar",
+                                f"{host} only lets browsers in (anti-bot check): it cannot be downloaded",
+                            ),
                             response.status_code,
                         )
                     if response.status_code >= 400:
-                        raise FetchError(f"HTTP {response.status_code} en {current}", response.status_code)
+                        raise FetchError(
+                            tr(
+                                f"HTTP {response.status_code} en {current}", f"HTTP {response.status_code} at {current}"
+                            ),
+                            response.status_code,
+                        )
                     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
                     if not accept_any and not content_type.startswith(ALLOWED_TYPES):
-                        raise FetchError(f"Tipo de contenido no admitido ({content_type}) en {current}")
+                        raise FetchError(
+                            tr(
+                                f"Tipo de contenido no admitido ({content_type}) en {current}",
+                                f"Unsupported content type ({content_type}) at {current}",
+                            )
+                        )
                     limit = max_bytes or (MAX_PDF_BYTES if content_type == "application/pdf" else MAX_HTML_BYTES)
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
                         if len(body) > limit:
-                            raise FetchError(f"{current} es demasiado grande")
+                            raise FetchError(tr(f"{current} es demasiado grande", f"{current} is too large"))
                     return Page(
                         current,
                         content_type,
@@ -273,5 +311,7 @@ class Fetcher:
                         response.headers.get("last-modified"),
                     )
             except httpx.HTTPError as exc:
-                raise FetchError(f"No se pudo descargar {current}: {exc}") from exc
-        raise FetchError(f"Demasiadas redirecciones desde {url}")
+                raise FetchError(
+                    tr(f"No se pudo descargar {current}: {exc}", f"Could not download {current}: {exc}")
+                ) from exc
+        raise FetchError(tr(f"Demasiadas redirecciones desde {url}", f"Too many redirects from {url}"))

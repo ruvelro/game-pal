@@ -14,6 +14,7 @@ from gamepal.providers.base import (
     Usage,
 )
 from gamepal.providers.openai_compat import LocalOpenAIProvider
+from gamepal.texts import tr
 
 __all__ = [
     "AnswerCutShort",
@@ -35,4 +36,4 @@ def create_provider(config: ProviderConfig) -> Provider | None:
         return None
     if config.kind == "local-openai":
         return LocalOpenAIProvider(config.base_url, config.model, timeout=config.timeout_seconds)
-    raise ProviderError(f"Proveedor no soportado: {config.kind}")
+    raise ProviderError(tr(f"Proveedor no soportado: {config.kind}", f"Unsupported provider: {config.kind}"))

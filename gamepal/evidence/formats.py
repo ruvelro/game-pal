@@ -9,6 +9,8 @@ from __future__ import annotations
 import struct
 from typing import Any
 
+from gamepal.texts import tr
+
 MAX_DECOMPRESSED = 256 * 1024 * 1024
 MAX_DEPTH = 200
 MAX_ITEMS = 5_000_000
@@ -29,29 +31,29 @@ def lz4_block_decompress(data: bytes, max_size: int = MAX_DECOMPRESSED) -> bytes
         if literals == 15:
             while True:
                 if i >= n:
-                    raise FormatError("LZ4: longitud de literales truncada")
+                    raise FormatError(tr("LZ4: longitud de literales truncada", "LZ4: truncated literal length"))
                 extra = data[i]
                 i += 1
                 literals += extra
                 if extra != 255:
                     break
         if i + literals > n:
-            raise FormatError("LZ4: literales fuera del bloque")
+            raise FormatError(tr("LZ4: literales fuera del bloque", "LZ4: literals outside the block"))
         out += data[i : i + literals]
         i += literals
         if i >= n:
             break  # el último bloque de secuencia solo tiene literales
         if i + 2 > n:
-            raise FormatError("LZ4: desplazamiento truncado")
+            raise FormatError(tr("LZ4: desplazamiento truncado", "LZ4: truncated offset"))
         offset = data[i] | (data[i + 1] << 8)
         i += 2
         if offset == 0 or offset > len(out):
-            raise FormatError("LZ4: desplazamiento no válido")
+            raise FormatError(tr("LZ4: desplazamiento no válido", "LZ4: invalid offset"))
         match = token & 0x0F
         if match == 15:
             while True:
                 if i >= n:
-                    raise FormatError("LZ4: longitud de coincidencia truncada")
+                    raise FormatError(tr("LZ4: longitud de coincidencia truncada", "LZ4: truncated match length"))
                 extra = data[i]
                 i += 1
                 match += extra
@@ -59,7 +61,9 @@ def lz4_block_decompress(data: bytes, max_size: int = MAX_DECOMPRESSED) -> bytes
                     break
         match += 4
         if len(out) + match > max_size:
-            raise FormatError("LZ4: el resultado supera el tamaño permitido")
+            raise FormatError(
+                tr("LZ4: el resultado supera el tamaño permitido", "LZ4: the result is larger than allowed")
+            )
         start = len(out) - offset
         if offset >= match:
             out += out[start : start + match]
@@ -79,7 +83,7 @@ class _Reader:
     def take(self, size: int) -> bytes:
         end = self.pos + size
         if size < 0 or end > len(self.data):
-            raise FormatError("Datos truncados")
+            raise FormatError(tr("Datos truncados", "Truncated data"))
         chunk = self.data[self.pos : end]
         self.pos = end
         return chunk
@@ -105,10 +109,10 @@ class _Reader:
 
 def _luabins_value(reader: _Reader, depth: int) -> Any:
     if depth > MAX_DEPTH:
-        raise FormatError("LuaBins: anidamiento excesivo")
+        raise FormatError(tr("LuaBins: anidamiento excesivo", "LuaBins: nesting too deep"))
     reader.items += 1
     if reader.items > MAX_ITEMS:
-        raise FormatError("LuaBins: demasiados elementos")
+        raise FormatError(tr("LuaBins: demasiados elementos", "LuaBins: too many items"))
     kind = reader.u8()
     if kind == ord("-"):
         return None
@@ -124,16 +128,16 @@ def _luabins_value(reader: _Reader, depth: int) -> Any:
     if kind == ord("T"):
         total = reader.u32() + reader.u32()
         if total > len(reader.data):
-            raise FormatError("LuaBins: tabla imposible")
+            raise FormatError(tr("LuaBins: tabla imposible", "LuaBins: impossible table"))
         table: dict[Any, Any] = {}
         for _ in range(total):
             key = _luabins_value(reader, depth + 1)
             value = _luabins_value(reader, depth + 1)
             if isinstance(key, dict):
-                raise FormatError("LuaBins: clave no válida")
+                raise FormatError(tr("LuaBins: clave no válida", "LuaBins: invalid key"))
             table[key] = value
         return table
-    raise FormatError(f"LuaBins: tipo desconocido {kind!r}")
+    raise FormatError(tr(f"LuaBins: tipo desconocido {kind!r}", f"LuaBins: unknown type {kind!r}"))
 
 
 def luabins_loads(data: bytes) -> list[Any]:
@@ -141,10 +145,10 @@ def luabins_loads(data: bytes) -> list[Any]:
     reader = _Reader(data)
     count = reader.u8()
     if count > 250:
-        raise FormatError("LuaBins: demasiados valores")
+        raise FormatError(tr("LuaBins: demasiados valores", "LuaBins: too many values"))
     values = [_luabins_value(reader, 0) for _ in range(count)]
     if reader.pos != len(data):
-        raise FormatError("LuaBins: datos sobrantes")
+        raise FormatError(tr("LuaBins: datos sobrantes", "LuaBins: leftover data"))
     return values
 
 

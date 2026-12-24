@@ -23,6 +23,7 @@ from rapidfuzz.distance import Levenshtein
 from gamepal.perception.text import max_edits, normalize
 from gamepal.profiles import sjson
 from gamepal.profiles.model import GameProfile, GameTextSource
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ def _names(value: Any, entry_id: str) -> dict[str, str]:
         return {"en": value}
     if isinstance(value, dict):
         return {str(lang): str(name) for lang, name in value.items() if name}
-    raise ValueError(f"Nombres no válidos para '{entry_id}'")
+    raise ValueError(tr(f"Nombres no válidos para '{entry_id}'", f"Invalid names for '{entry_id}'"))
 
 
 def _aliases(value: Any) -> dict[str, tuple[str, ...]]:
@@ -192,19 +193,19 @@ def _aliases(value: Any) -> dict[str, tuple[str, ...]]:
             str(lang): tuple(str(v) for v in (items if isinstance(items, list) else [items]))
             for lang, items in value.items()
         }
-    raise ValueError("Alias no válidos")
+    raise ValueError(tr("Alias no válidos", "Invalid aliases"))
 
 
 def load_yaml(vocabulary: Vocabulary, path: Path) -> None:
     if path.stat().st_size > MAX_VOCAB_BYTES:
-        raise ValueError(f"{path.name} es demasiado grande")
+        raise ValueError(tr(f"{path.name} es demasiado grande", f"{path.name} is too large"))
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     sets = raw.get("sets") if isinstance(raw, dict) else None
     if not isinstance(sets, dict):
-        raise ValueError(f"{path.name} debe tener una clave 'sets'")
+        raise ValueError(tr(f"{path.name} debe tener una clave 'sets'", f"{path.name} must have a 'sets' key"))
     for set_name, items in sets.items():
         if not isinstance(items, list):
-            raise ValueError(f"El conjunto '{set_name}' debe ser una lista")
+            raise ValueError(tr(f"El conjunto '{set_name}' debe ser una lista", f"The set '{set_name}' must be a list"))
         for item in items:
             if isinstance(item, str):
                 entry = Entry(normalize(item).replace(" ", "_") or item, str(set_name), {"*": item})
@@ -217,7 +218,9 @@ def load_yaml(vocabulary: Vocabulary, path: Path) -> None:
                     _aliases(item.get("aliases")),
                 )
             else:
-                raise ValueError(f"Entrada no válida en '{set_name}': {item!r}")
+                raise ValueError(
+                    tr(f"Entrada no válida en '{set_name}': {item!r}", f"Invalid entry in '{set_name}': {item!r}")
+                )
             vocabulary.add(entry)
         vocabulary.sources.append(VocabularySource(str(set_name), path.name, len(items)))
 
@@ -308,7 +311,12 @@ def build_vocabulary(
     for relative in profile.vocabulary.files:
         path = (root / relative).resolve()
         if not path.is_relative_to(root):
-            raise ValueError(f"El vocabulario '{relative}' sale de la carpeta del perfil")
+            raise ValueError(
+                tr(
+                    f"El vocabulario '{relative}' sale de la carpeta del perfil",
+                    f"The vocabulary '{relative}' leaves the profile folder",
+                )
+            )
         load_yaml(vocabulary, path)
     if install_dir is not None:
         mapping = {lang: profile.vocabulary.language_codes.get(lang, lang) for lang in languages}

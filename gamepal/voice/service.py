@@ -21,6 +21,7 @@ from gamepal.events import (
     VoiceState,
 )
 from gamepal.perception.vocabulary import Vocabulary
+from gamepal.texts import tr
 from gamepal.voice.audio import Microphone, Speaker, tone
 from gamepal.voice.controller import VoiceController
 from gamepal.voice.inputs import Gamepad, HotkeyError, Hotkeys, bind_loop
@@ -83,12 +84,18 @@ class VoiceService:
         data_dir = espeak_data_dir() if tts.backend == "piper" else None
         if tts.backend == "piper" and not piper_works(self._cache_dir, data_dir):
             # Mejor la voz del sistema que una aplicación que se cierra al hablar.
-            self._status("starting", "La voz de Piper no funciona en este equipo: se usa la del sistema")
+            self._status(
+                "starting",
+                tr(
+                    "La voz de Piper no funciona en este equipo: se usa la del sistema",
+                    "The Piper voice does not work on this computer: the system voice is used",
+                ),
+            )
             return SystemTts(language, tts.rate)
         if tts.backend == "piper":
             voice = tts.voice or PIPER_DEFAULT_VOICES.get(language) or PIPER_DEFAULT_VOICES["en"]
             model, meta = piper_artifacts(voice)
-            self._status("starting", f"Preparando la voz {voice}…")
+            self._status("starting", tr(f"Preparando la voz {voice}…", f"Preparing the voice {voice}…"))
             self._store.ensure(meta, self._progress)
             path = self._store.ensure(model, self._progress)
             return PiperTts(path, tts.rate, data_dir)
@@ -105,7 +112,7 @@ class VoiceService:
         stt = config.voice.stt
         if stt.backend == "local-openai":
             return LocalServerStt(stt.base_url, model)
-        self._status("starting", f"Cargando Whisper {model}…")
+        self._status("starting", tr(f"Cargando Whisper {model}…", f"Loading Whisper {model}…"))
         name = f"Whisper {model}"
 
         def report(received: int, fraction: float | None) -> None:
@@ -265,7 +272,7 @@ class VoiceService:
                     self._bus.publish(
                         StatusChanged(
                             component="hotkeys", state="ready",
-                            detail="Avisos silenciados" if muted else "Avisos activos",
+                            detail=tr("Avisos silenciados", "Tips muted") if muted else tr("Avisos activos", "Tips on"),
                         )
                     )  # fmt: skip
 
@@ -278,7 +285,9 @@ class VoiceService:
             if bound:
                 hotkeys.start()
                 self._hotkeys = hotkeys
-                self._bus.publish(StatusChanged(component="hotkeys", state="ready", detail="Atajos activos"))
+                self._bus.publish(
+                    StatusChanged(component="hotkeys", state="ready", detail=tr("Atajos activos", "Shortcuts on"))
+                )
         except (HotkeyError, OSError, ImportError) as exc:
             log.warning("Atajos no disponibles: %s", exc)
             self._bus.publish(StatusChanged(component="hotkeys", state="error", detail=str(exc)))
@@ -286,15 +295,15 @@ class VoiceService:
     def _summary(self, config: AppConfig) -> str:
         parts = []
         if self.tts is not None:
-            parts.append(f"voz {self.tts.name}")
+            parts.append(tr(f"voz {self.tts.name}", f"voice {self.tts.name}"))
         if self.controller is not None:
             modes = []
             if config.voice.wake.enabled:
-                modes.append("frase clave")
+                modes.append(tr("frase clave", "wake phrase"))
             if config.voice.push_to_talk.enabled:
-                modes.append("pulsar para hablar")
-            parts.append("escucha: " + (", ".join(modes) or "solo GUI"))
-        return " · ".join(parts) or "voz desactivada"
+                modes.append(tr("pulsar para hablar", "push to talk"))
+            parts.append(tr("escucha: ", "listening: ") + (", ".join(modes) or tr("solo GUI", "GUI only")))
+        return " · ".join(parts) or tr("voz desactivada", "voice off")
 
     async def stop(self) -> None:
         if self._hotkeys is not None:

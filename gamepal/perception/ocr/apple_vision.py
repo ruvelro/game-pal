@@ -7,6 +7,7 @@ from typing import Any
 from gamepal.capture.base import RGBImage
 from gamepal.events import Box, TextLine
 from gamepal.perception.ocr.base import reading_order
+from gamepal.texts import tr
 
 # Códigos de idioma del perfil (ISO 639-1) a identificadores de Vision.
 _LANGS = {
@@ -24,7 +25,12 @@ class AppleVisionOcrEngine:
             import Quartz
             import Vision
         except ImportError as exc:
-            raise RuntimeError("Instala el extra macos-vision para usar Apple Vision") from exc
+            raise RuntimeError(
+                tr(
+                    "Instala el extra macos-vision para usar Apple Vision",
+                    "Install the macos-vision extra to use Apple Vision",
+                )
+            ) from exc
         self._vision: Any = Vision
         self._quartz: Any = Quartz
         self._languages = [_LANGS[code] for code in languages if code in _LANGS] or ["en-US"]
@@ -55,7 +61,7 @@ class AppleVisionOcrEngine:
         handler = v.VNImageRequestHandler.alloc().initWithCGImage_options_(self._cgimage(image), None)
         ok, error = handler.performRequests_error_([request], None)
         if not ok:
-            raise RuntimeError(f"Apple Vision falló: {error}")
+            raise RuntimeError(tr(f"Apple Vision falló: {error}", f"Apple Vision failed: {error}"))
         lines: list[TextLine] = []
         for observation in request.results() or []:
             candidate = observation.topCandidates_(1)[0]

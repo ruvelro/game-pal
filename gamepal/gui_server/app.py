@@ -51,6 +51,7 @@ from gamepal.security import (
     validate_model_server,
 )
 from gamepal.system import can_open_settings, open_settings, total_memory_gb
+from gamepal.texts import tr
 from gamepal.ui_build import STATIC_DIR
 from gamepal.voice.audio import list_devices, measure_input, play_test_tone
 from gamepal.voice.inputs import HotkeyError, check_combo
@@ -91,7 +92,7 @@ def _validation_detail(errors: Any) -> str:
     for error in errors:
         where = ".".join(str(step) for step in error.get("loc", ()) if step not in ("body", "query", "path"))
         parts.append(f"{where}: {error.get('msg', '')}" if where else str(error.get("msg", "")))
-    return "; ".join(parts) or "Datos no válidos"
+    return "; ".join(parts) or tr("Datos no válidos", "Invalid data")
 
 
 class SecurityHeaders(BaseHTTPMiddleware):
@@ -103,26 +104,33 @@ class SecurityHeaders(BaseHTTPMiddleware):
     def _refuse(self, request: Request) -> Response | None:
         """Lo que se rechaza antes de leer el cuerpo: así nadie sin token llena la memoria o el disco."""
         if not allowed_host_header(request.headers.get("host"), self.port):
-            return JSONResponse({"detail": "Host no permitido"}, status_code=status.HTTP_421_MISDIRECTED_REQUEST)
+            return JSONResponse(
+                {"detail": tr("Host no permitido", "Host not allowed")}, status_code=status.HTTP_421_MISDIRECTED_REQUEST
+            )
         path = request.url.path
         if not path.startswith("/api/") or path.startswith("/api/instance"):
             return None
         if not tokens_match(self.token, _bearer(request)):
-            return JSONResponse({"detail": "Token no válido"}, status_code=status.HTTP_401_UNAUTHORIZED)
+            return JSONResponse(
+                {"detail": tr("Token no válido", "Invalid token")}, status_code=status.HTTP_401_UNAUTHORIZED
+            )
         limit = MAX_UPLOAD_FILES * MAX_UPLOAD_BYTES + MAX_BODY_BYTES if path == UPLOAD_PATH else MAX_BODY_BYTES
         length = request.headers.get("content-length", "0")
         if not length.isdigit() or int(length) > limit:
-            return JSONResponse({"detail": "Demasiados datos"}, status_code=status.HTTP_413_CONTENT_TOO_LARGE)
+            return JSONResponse(
+                {"detail": tr("Demasiados datos", "Too much data")}, status_code=status.HTTP_413_CONTENT_TOO_LARGE
+            )
         return None
 
     async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        refused = self._refuse(request)
+        # La interfaz dice en qué idioma está: en ese salen las comprobaciones y los errores explicados.
+        path = request.url.path
+        asked = texts.pick(request.headers.get("accept-language")) if path.startswith("/api/") else None
+        with texts.using(asked):
+            refused = self._refuse(request)
         if refused is not None:
             response = refused
         else:
-            # La interfaz dice en qué idioma está: en ese salen las comprobaciones y los errores explicados.
-            path = request.url.path
-            asked = texts.pick(request.headers.get("accept-language")) if path.startswith("/api/") else None
             with texts.using(asked, remember=not path.startswith("/api/instance")):
                 response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
@@ -230,7 +238,7 @@ def create_app(
 
     def require_token(request: Request) -> None:
         if not tokens_match(token, _bearer(request)):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token no válido")
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, tr("Token no válido", "Invalid token"))
 
     auth = [Depends(require_token)]
     last_show = [0.0]
@@ -259,10 +267,13 @@ def create_app(
     async def instance_open(code: str, request: Request) -> Response:
         if foreign(request):
             # Otro usuario leyó el enlace en la lista de procesos: no lo gasta ni recibe el token.
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "No permitido")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, tr("No permitido", "Not allowed"))
         expires = entry_codes.pop(code, None)
         if expires is None or expires < time.monotonic():
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Este enlace ya se usó o ha caducado")
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                tr("Este enlace ya se usó o ha caducado", "This link was already used or has expired"),
+            )
         # El token va en el fragmento: el navegador no lo manda a ningún servidor.
         return RedirectResponse(f"{gui_url or f'http://127.0.0.1:{port}/'}#token={token}", status_code=303)
 
@@ -275,10 +286,10 @@ def create_app(
     async def instance_show(request: Request) -> dict[str, bool]:
         # Un navegador siempre manda Origin en un POST entre sitios: así una web no puede usarlo.
         if request.headers.get("origin") is not None or show is None or foreign(request):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "No permitido")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, tr("No permitido", "Not allowed"))
         now = time.monotonic()
         if now - last_show[0] < 2:
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Espera un momento")
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, tr("Espera un momento", "Wait a moment"))
         last_show[0] = now
         await asyncio.to_thread(show)
         return {"ok": True}
@@ -307,7 +318,9 @@ def create_app(
     async def setup_open_settings(pane: str) -> dict[str, bool]:
         """Abre el panel del sistema donde se concede un permiso (Grabación de pantalla, Micrófono…)."""
         if not can_open_settings(pane):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Este sistema no tiene ese panel")
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, tr("Este sistema no tiene ese panel", "This system has no such panel")
+            )
         return {"opened": await asyncio.to_thread(open_settings, pane)}
 
     @app.post("/api/setup/autodetect", dependencies=auth)
@@ -335,18 +348,38 @@ def create_app(
             raise HTTPException(422, str(exc)) from exc
         catalog = daemon.engine.catalog
         if config.runtime.variant != "auto" and catalog.runtime.variant(config.runtime.variant) is None:
-            raise HTTPException(422, f"Variante del motor desconocida: {config.runtime.variant}")
+            raise HTTPException(
+                422,
+                tr(
+                    f"Variante del motor desconocida: {config.runtime.variant}",
+                    f"Unknown engine variant: {config.runtime.variant}",
+                ),
+            )
         if config.provider.kind == "managed":
             for field in ("model", "fast_model", "vision_model"):
                 model_id = getattr(config.provider, field)
                 entry = catalog.model(model_id) if model_id else None
                 if model_id and entry is None:
-                    raise HTTPException(422, f"El modelo {model_id} no está en el catálogo")
+                    raise HTTPException(
+                        422,
+                        tr(
+                            f"El modelo {model_id} no está en el catálogo",
+                            f"The model {model_id} is not in the catalogue",
+                        ),
+                    )
                 if field == "vision_model" and entry is not None and not entry.vision:
-                    raise HTTPException(422, f"{entry.name} no puede leer imágenes")
+                    raise HTTPException(
+                        422, tr(f"{entry.name} no puede leer imágenes", f"{entry.name} cannot read images")
+                    )
         for profile_id, folder in config.game_dirs.items():
             if folder and not expand_path(folder).is_dir():
-                raise HTTPException(422, f"La carpeta del juego para '{profile_id}' no existe: {folder}")
+                raise HTTPException(
+                    422,
+                    tr(
+                        f"La carpeta del juego para '{profile_id}' no existe: {folder}",
+                        f"The game folder for '{profile_id}' does not exist: {folder}",
+                    ),
+                )
         # Un atajo que el sistema no entiende dejaría sin registrar todos los demás.
         for combo in (config.voice.push_to_talk.key, config.output.overlay.chat_key, config.output.proactive.mute_key):
             try:
@@ -359,7 +392,7 @@ def create_app(
         try:
             return await request.json()
         except ValueError as exc:
-            raise HTTPException(422, "El cuerpo no es JSON válido") from exc
+            raise HTTPException(422, tr("El cuerpo no es JSON válido", "The body is not valid JSON")) from exc
 
     @app.put("/api/config", dependencies=auth)
     async def put_config(request: Request) -> dict[str, Any]:
@@ -374,14 +407,19 @@ def create_app(
         """
         patch = await body_json(request)
         if not isinstance(patch, dict):
-            raise HTTPException(422, "Se esperaba un objeto con los cambios")
+            raise HTTPException(
+                422, tr("Se esperaba un objeto con los cambios", "An object with the changes was expected")
+            )
         for _ in range(5):
             base = daemon.config
             config = await validated(merge_patch(base.model_dump(mode="json"), patch))
             # Si otro cambio se adelantó mientras se validaba, se rehace sobre la configuración nueva.
             if await daemon.apply(config, origin="gui", expect=base):
                 return daemon.config.model_dump(mode="json")
-        raise HTTPException(status.HTTP_409_CONFLICT, "La configuración está cambiando: inténtalo otra vez")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            tr("La configuración está cambiando: inténtalo otra vez", "The settings are changing: try again"),
+        )
 
     @app.get("/api/profiles", dependencies=auth)
     async def list_profiles() -> dict[str, Any]:
@@ -405,7 +443,9 @@ def create_app(
     async def profile_info() -> dict[str, Any]:
         loaded = daemon.c.profile
         if loaded is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, daemon.c.errors.get("profile", "Sin perfil"))
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, daemon.c.errors.get("profile", tr("Sin perfil", "No profile"))
+            )
         warnings = await asyncio.to_thread(lint, loaded)
         vocabulary = daemon.c.vocabulary
         return {
@@ -424,9 +464,11 @@ def create_app(
         """Evalúa todas las pantallas del perfil sobre la última lectura, para depurar perfiles."""
         loaded, read = daemon.c.profile, daemon.last_read
         if loaded is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sin perfil")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, tr("Sin perfil", "No profile"))
         if read is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Aún no hay ninguna lectura de pantalla")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, tr("Aún no hay ninguna lectura de pantalla", "There is no screen reading yet")
+            )
         watcher = daemon.c.watcher
         frame = watcher.frame_for_read(read.frame_id) if watcher else None
         result = await asyncio.to_thread(
@@ -461,7 +503,9 @@ def create_app(
     async def list_windows() -> list[dict[str, Any]]:
         backend = daemon.c.backend
         if backend is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("capture", "Sin captura"))
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("capture", tr("Sin captura", "No capture"))
+            )
         windows = await asyncio.to_thread(backend.list_windows)
         return [
             {"title": w.title, "process": w.process, "width": w.width, "height": w.height}
@@ -484,7 +528,7 @@ def create_app(
         watcher = daemon.c.watcher
         current = watcher.latest_frame if watcher else None
         if current is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Aún no hay captura")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, tr("Aún no hay captura", "There is no capture yet"))
 
         def encode() -> bytes:
             picture = Image.fromarray(current.image, "RGB")
@@ -504,7 +548,9 @@ def create_app(
     async def provider_models() -> dict[str, Any]:
         provider = daemon.c.provider
         if provider is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("provider", "Sin proveedor"))
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("provider", tr("Sin proveedor", "No provider"))
+            )
         try:
             caps = await provider.capabilities()
         except ProviderError as exc:
@@ -528,7 +574,9 @@ def create_app(
     async def ask(body: AskRequest) -> dict[str, Any]:
         provider = daemon.c.provider
         if provider is None:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("provider", "Sin proveedor"))
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, daemon.c.errors.get("provider", tr("Sin proveedor", "No provider"))
+            )
         system = (
             daemon.c.profile.read_prompt("advisor") if daemon.c.profile else None
         ) or "Eres un compañero de juego útil y conciso."
@@ -560,7 +608,7 @@ def create_app(
     def _knowledge_store() -> Any:
         store = daemon.knowledge.store
         if store is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "No hay ningún perfil activo")
+            raise HTTPException(status.HTTP_409_CONFLICT, tr("No hay ningún perfil activo", "No profile is active"))
         return store
 
     @app.get("/api/knowledge", dependencies=auth)
@@ -595,7 +643,10 @@ def create_app(
     async def knowledge_upload(files: list[UploadFile]) -> dict[str, Any]:
         added = []
         if len(files) > MAX_UPLOAD_FILES:
-            raise HTTPException(422, f"Como mucho {MAX_UPLOAD_FILES} ficheros a la vez")
+            raise HTTPException(
+                422,
+                tr(f"Como mucho {MAX_UPLOAD_FILES} ficheros a la vez", f"At most {MAX_UPLOAD_FILES} files at a time"),
+            )
         for upload in files:
             data = await upload.read(MAX_UPLOAD_BYTES + 1)
             try:
@@ -646,7 +697,7 @@ def create_app(
     @app.put("/api/providers/{name}/key", dependencies=auth)
     async def provider_set_key(name: str, body: SecretRequest) -> dict[str, bool]:
         if name not in KEYS:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Proveedor desconocido")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, tr("Proveedor desconocido", "Unknown provider"))
         try:
             await asyncio.to_thread(daemon.secrets.set, name, body.key)  # type: ignore[arg-type]
         except SecretStoreError as exc:
@@ -659,7 +710,7 @@ def create_app(
     @app.delete("/api/providers/{name}/key", dependencies=auth)
     async def provider_delete_key(name: str) -> dict[str, bool]:
         if name not in KEYS:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Proveedor desconocido")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, tr("Proveedor desconocido", "Unknown provider"))
         await asyncio.to_thread(daemon.secrets.delete, name)  # type: ignore[arg-type]
         if name == "server":
             await daemon.bind_server_key(False)
@@ -680,7 +731,7 @@ def create_app(
     @app.get("/api/providers/{name}/models", dependencies=auth)
     async def provider_list_models(name: str) -> dict[str, Any]:
         if name not in ("local", *CLOUDS):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Proveedor desconocido")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, tr("Proveedor desconocido", "Unknown provider"))
         try:
             caps = await daemon.hub.client(name).capabilities()
         except ProviderError as exc:
@@ -697,7 +748,14 @@ def create_app(
                 client = daemon.hub.client(body.target)
             except ProviderError as exc:
                 report = ConnectionReport(target=body.target, model=model)
-                report.add(Step(id="connect", ok=False, detail=str(exc), fix="Guarda primero la clave."))
+                report.add(
+                    Step(
+                        id="connect",
+                        ok=False,
+                        detail=str(exc),
+                        fix=tr("Guarda primero la clave.", "Save the key first."),
+                    )
+                )
                 return report.model_dump()
             return (await check_connection(client, body.target, model)).model_dump()
         if config.provider.kind == "managed" and not body.base_url:
@@ -705,7 +763,14 @@ def create_app(
                 client = daemon.hub.client("local")
             except ProviderError as exc:
                 report = ConnectionReport(target="engine", model=model)
-                report.add(Step(id="connect", ok=False, detail=str(exc), fix="Instala o arranca el motor arriba."))
+                report.add(
+                    Step(
+                        id="connect",
+                        ok=False,
+                        detail=str(exc),
+                        fix=tr("Instala o arranca el motor arriba.", "Install or start the engine above."),
+                    )
+                )
                 return report.model_dump()
             return (await check_connection(client, "engine", model)).model_dump()
         url = body.base_url.strip() or config.provider.base_url
@@ -724,7 +789,7 @@ def create_app(
             report = await check_connection(provider, url, model, remote_hint=remote)
         finally:
             await provider.aclose()
-        where = "en otro equipo" if remote else "en este equipo"
+        where = tr("en otro equipo", "on another computer") if remote else tr("en este equipo", "on this computer")
         report.steps.insert(0, Step(id="address", ok=True, detail=f"{url} ({where})"))
         return report.model_dump()
 
@@ -771,7 +836,10 @@ def create_app(
     async def evidence_reload() -> dict[str, bool]:
         reader = daemon.evidence.reader
         if reader is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, daemon.evidence.error or "Este perfil no lee guardados")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                daemon.evidence.error or tr("Este perfil no lee guardados", "This profile reads no save files"),
+            )
         daemon.evidence.forget_save()
         return {"read": await daemon.evidence.check_save(reader)}
 
@@ -779,7 +847,10 @@ def create_app(
     async def profile_trust() -> dict[str, bool]:
         untrusted = daemon.evidence.untrusted
         if untrusted is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "No hay ningún plugin pendiente de confianza")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                tr("No hay ningún plugin pendiente de confianza", "No plugin is waiting to be trusted"),
+            )
         await daemon.change(
             lambda config: config.model_copy(
                 update={"trusted_plugins": {**config.trusted_plugins, untrusted.profile_id: untrusted.digest}}
@@ -789,7 +860,7 @@ def create_app(
 
     def _profile_id() -> str:
         if daemon.c.profile is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "No hay ningún perfil activo")
+            raise HTTPException(status.HTTP_409_CONFLICT, tr("No hay ningún perfil activo", "No profile is active"))
         return daemon.c.profile.profile.id
 
     @app.get("/api/memory", dependencies=auth)
@@ -863,7 +934,9 @@ def create_app(
     async def voice_ptt(body: PttRequest) -> dict[str, bool]:
         controller = daemon.voice.controller
         if controller is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "La entrada de voz está desactivada")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, tr("La entrada de voz está desactivada", "Voice input is turned off")
+            )
         if body.down:
             controller.ptt_press()
         else:
@@ -874,7 +947,9 @@ def create_app(
     async def voice_say(body: TextRequest) -> dict[str, bool]:
         speech = daemon.voice.speech
         if speech is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "La voz de salida está desactivada")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, tr("La voz de salida está desactivada", "Spoken answers are turned off")
+            )
         speech.say(body.text)
         return {"ok": True}
 
@@ -948,7 +1023,10 @@ def create_app(
         try:
             return await asyncio.to_thread(measure_input, daemon.config.voice.input_device, 3.0)
         except Exception as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, f"No se pudo usar el micrófono: {exc}") from exc
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                tr(f"No se pudo usar el micrófono: {exc}", f"The microphone could not be used: {exc}"),
+            ) from exc
 
     @app.post("/api/voice/speaker-test", dependencies=auth)
     async def speaker_test() -> dict[str, str]:
@@ -960,19 +1038,29 @@ def create_app(
         try:
             await asyncio.to_thread(play_test_tone, "", daemon.config.voice.tts.volume)
         except Exception as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, f"No se pudo reproducir sonido: {exc}") from exc
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                tr(f"No se pudo reproducir sonido: {exc}", f"Sound could not be played: {exc}"),
+            ) from exc
         return {"mode": "tone"}
 
     @app.post("/api/shutdown", dependencies=auth)
     async def shutdown_app() -> dict[str, bool]:
         if shutdown is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "No se puede cerrar desde aquí")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, tr("No se puede cerrar desde aquí", "It cannot be closed from here")
+            )
         asyncio.get_running_loop().call_later(0.3, shutdown)
         return {"ok": True}
 
     @app.post("/api/overlay/test", dependencies=auth)
     async def overlay_test() -> dict[str, bool]:
-        sample = "Así se verán los consejos sobre el juego. Puedes cambiar la esquina, el tamaño y la opacidad."
+        # Como los consejos de verdad, en el idioma de las respuestas.
+        sample = (
+            "Así se verán los consejos sobre el juego. Puedes cambiar la esquina, el tamaño y la opacidad."
+            if daemon.config.output_language == "es"
+            else "This is how advice about the game will look. You can change the corner, the size and the opacity."
+        )
         daemon.bus.publish(
             AnswerUpdate(
                 id="overlay-test", kind="proactive", title="game-pal", text=sample, done=True, outputs=["overlay"]
@@ -984,7 +1072,13 @@ def create_app(
     async def overlay_chat(body: ChatRequest) -> dict[str, bool]:
         """Abre, cierra o alterna el chat sobre el juego."""
         if daemon.overlay is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "El overlay está desactivado: actívalo en Voz y respuestas")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                tr(
+                    "El overlay está desactivado: actívalo en Voz y respuestas",
+                    "The overlay is turned off: turn it on in Voice and answers",
+                ),
+            )
         daemon.bus.publish(ChatToggled(open=body.open))
         return {"ok": True}
 

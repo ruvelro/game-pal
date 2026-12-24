@@ -47,6 +47,7 @@ from gamepal.reference import Reference, Today
 from gamepal.runtime.catalog import bundled_catalog
 from gamepal.runtime.service import EngineService
 from gamepal.system import total_memory_gb
+from gamepal.texts import tr
 from gamepal.voice.service import VoiceService
 
 log = logging.getLogger(__name__)
@@ -302,17 +303,29 @@ class Daemon:
             return
         self._announced = loaded.profile.id
         voice, overlay = self.config.voice, self.config.output.overlay
+        # Lo dice el asistente: va en el idioma de las respuestas, como sus consejos.
+        spanish = self.config.output_language == "es"
         ways = []
         if voice.enabled and voice.wake.enabled and voice.wake.phrases:
-            ways.append(f"di «{voice.wake.phrases[0]}»")
+            ways.append(f"di «{voice.wake.phrases[0]}»" if spanish else f"say “{voice.wake.phrases[0]}”")
         if overlay.enabled and overlay.chat_key:
-            ways.append(f"pulsa {format_key(overlay.chat_key)} para escribirme")
-        how = f" Para preguntarme, {' o '.join(ways)}." if ways else ""
-        if loaded.profile.id == "generic":
-            label = window.title or window.process or "el juego"
-            text = f"Estoy mirando «{label}». No tengo un perfil para este juego, pero leo la pantalla.{how}"
+            key = format_key(overlay.chat_key)
+            ways.append(f"pulsa {key} para escribirme" if spanish else f"press {key} to type to me")
+        if spanish:
+            how = f" Para preguntarme, {' o '.join(ways)}." if ways else ""
         else:
+            how = f" To ask me, {' or '.join(ways)}." if ways else ""
+        if loaded.profile.id == "generic":
+            label = window.title or window.process or ("el juego" if spanish else "the game")
+            text = (
+                f"Estoy mirando «{label}». No tengo un perfil para este juego, pero leo la pantalla.{how}"
+                if spanish
+                else f"I am watching “{label}”. I have no profile for this game, but I read the screen.{how}"
+            )
+        elif spanish:
             text = f"He reconocido {loaded.profile.name}.{how}"
+        else:
+            text = f"I recognised {loaded.profile.name}.{how}"
         log.info("Juego reconocido: %s", loaded.profile.name)
         self.bus.publish(
             AnswerUpdate(
@@ -357,7 +370,12 @@ class Daemon:
 
         if not await self.change(enable):
             return None
-        return self._note(f"Visión activada: {provider.model} ve la pantalla al responder")
+        return self._note(
+            tr(
+                f"Visión activada: {provider.model} ve la pantalla al responder",
+                f"Vision turned on: {provider.model} sees the screen when answering",
+            )
+        )
 
     async def _warm_up(self) -> None:
         """Una petición mínima al arrancar: el primer uso cargaba el modelo y la primera respuesta tardaba 8 s."""
@@ -395,7 +413,12 @@ class Daemon:
 
         if not await self.change(choose):
             return None
-        return self._note(f"Modelo elegido automáticamente: {choice.model} en {choice.server}")
+        return self._note(
+            tr(
+                f"Modelo elegido automáticamente: {choice.model} en {choice.server}",
+                f"Model picked automatically: {choice.model} on {choice.server}",
+            )
+        )
 
     async def autodetect_game(self) -> str | None:
         """Si el juego abierto tiene perfil y no es el activo, cambia a ese perfil."""
@@ -418,7 +441,9 @@ class Daemon:
 
         if not await self.change(switch):
             return None
-        return self._note(f"Juego detectado: {profiles[target].profile.name}")
+        return self._note(
+            tr(f"Juego detectado: {profiles[target].profile.name}", f"Game detected: {profiles[target].profile.name}")
+        )
 
     async def autodetect(self) -> list[str]:
         changes = [await self.autodetect_game(), await self.autodetect_model(), await self.autodetect_vision()]
@@ -621,8 +646,12 @@ class Daemon:
             hosts = ", ".join(sorted({urlsplit(api).hostname or api for _, api in wikis}))
             if allowed == "bundled":
                 self._note(
-                    f"No se buscan fichas en {hosts}: la wiki la declara un perfil que no viene con game-pal. "
-                    "Para permitirlo, pon knowledge.wiki_lookup en «all» en la configuración."
+                    tr(
+                        f"No se buscan fichas en {hosts}: la wiki la declara un perfil que no viene con game-pal. "
+                        "Para permitirlo, pon knowledge.wiki_lookup en «all» en la configuración.",
+                        f"No pages are looked up on {hosts}: the wiki is declared by a profile that does not come "
+                        "with game-pal. To allow it, set knowledge.wiki_lookup to “all” in the settings.",
+                    )
                 )
             wikis = []
         if wikis:
@@ -691,10 +720,16 @@ class Daemon:
             if key and len(title) <= 60:
                 self.c.vocabulary.add(Entry(key, "knowledge", {"*": title}))
         if titles:
-            self.c.vocabulary.sources.append(VocabularySource("knowledge", "fuentes de conocimiento", len(titles)))
+            self.c.vocabulary.sources.append(
+                VocabularySource("knowledge", tr("fuentes de conocimiento", "knowledge sources"), len(titles))
+            )
 
     async def _create_ocr(self) -> None:
-        self.bus.publish(StatusChanged(component="ocr", state="starting", detail="Cargando motor OCR…"))
+        self.bus.publish(
+            StatusChanged(
+                component="ocr", state="starting", detail=tr("Cargando motor OCR…", "Loading the OCR engine…")
+            )
+        )
         try:
             self.c.ocr = await asyncio.to_thread(create_engine, self.config.ocr, [self.config.game_language])
             self.c.errors.pop("ocr", None)
@@ -724,9 +759,14 @@ class Daemon:
 
     def routing_summary(self) -> str:
         parts = []
-        for role, label in (("reasoning", "razonar"), ("fast", "rápido"), ("vision", "visión")):
+        labels = (
+            ("reasoning", tr("razonar", "reasoning")),
+            ("fast", tr("rápido", "fast")),
+            ("vision", tr("visión", "vision")),
+        )
+        for role, label in labels:
             route = getattr(self.config.routing, role)
-            model = model_for(self.config, route.provider, role) or "sin modelo"  # type: ignore[arg-type]
+            model = model_for(self.config, route.provider, role) or tr("sin modelo", "no model")  # type: ignore[arg-type]
             if role == "fast" and not self._fast_enabled():
                 continue
             if role == "vision" and not self.vision_enabled():

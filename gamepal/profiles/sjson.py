@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from gamepal.texts import tr
+
 MAX_DEPTH = 64
 MAX_ITEMS = 500_000
 
@@ -24,7 +26,7 @@ class _Parser:
 
     def error(self, message: str) -> SjsonError:
         line = self.text.count("\n", 0, self.pos) + 1
-        return SjsonError(f"{message} (línea {line})")
+        return SjsonError(tr(f"{message} (línea {line})", f"{message} (line {line})"))
 
     def skip(self) -> None:
         text, n = self.text, len(self.text)

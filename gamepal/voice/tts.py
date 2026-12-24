@@ -17,6 +17,8 @@ from typing import Any, Protocol
 import numpy as np
 import numpy.typing as npt
 
+from gamepal.texts import tr
+
 log = logging.getLogger(__name__)
 
 _URL = re.compile(r"https?://\S+|www\.\S+")
@@ -192,7 +194,12 @@ class SystemTts:
         self._lock = threading.Lock()
         self._command = self._build_command()
         if self._command is None:
-            raise RuntimeError("No hay voz del sistema disponible (instala espeak-ng o speech-dispatcher en Linux)")
+            raise RuntimeError(
+                tr(
+                    "No hay voz del sistema disponible (instala espeak-ng o speech-dispatcher en Linux)",
+                    "No system voice is available (install espeak-ng or speech-dispatcher on Linux)",
+                )
+            )
 
     def _build_command(self) -> list[str] | None:
         if sys.platform == "darwin":

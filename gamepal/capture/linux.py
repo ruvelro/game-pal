@@ -16,6 +16,7 @@ import numpy as np
 
 from gamepal.capture.base import CaptureUnavailableError, RGBImage, WindowInfo
 from gamepal.overlay.model import OVERLAY_CLASS
+from gamepal.texts import tr
 
 # En X11 no hay forma de excluir una ventana de la captura, así que las del overlay se buscan por su clase
 # y se borran de la imagen. Sin esto, game-pal leería sus propias respuestas.
@@ -42,14 +43,20 @@ class X11Capture:
         if not os.environ.get("DISPLAY"):
             if os.environ.get("WAYLAND_DISPLAY"):
                 raise CaptureUnavailableError(
-                    "Sesión Wayland sin XWayland: la captura por portal aún no está disponible. "
-                    "Inicia sesión en X11 o activa XWayland."
+                    tr(
+                        "Sesión Wayland sin XWayland: la captura por portal aún no está disponible. "
+                        "Inicia sesión en X11 o activa XWayland.",
+                        "Wayland session without XWayland: capture through the portal is not available yet. "
+                        "Log in to X11 or turn on XWayland.",
+                    )
                 )
-            raise CaptureUnavailableError("No hay servidor gráfico (DISPLAY vacío)")
+            raise CaptureUnavailableError(
+                tr("No hay servidor gráfico (DISPLAY vacío)", "There is no display server (DISPLAY is empty)")
+            )
         try:
             from Xlib import X, display
         except ImportError as exc:  # pragma: no cover
-            raise CaptureUnavailableError("Falta python-xlib") from exc
+            raise CaptureUnavailableError(tr("Falta python-xlib", "python-xlib is missing")) from exc
         self._x = X
         self._display: Any = display.Display()
         self._root: Any = self._display.screen().root
@@ -86,7 +93,12 @@ class X11Capture:
         with self._lock:
             ids = self._prop(self._root, "_NET_CLIENT_LIST_STACKING")
             if ids is None:
-                raise CaptureUnavailableError("El gestor de ventanas no expone _NET_CLIENT_LIST_STACKING")
+                raise CaptureUnavailableError(
+                    tr(
+                        "El gestor de ventanas no expone _NET_CLIENT_LIST_STACKING",
+                        "The window manager does not expose _NET_CLIENT_LIST_STACKING",
+                    )
+                )
             result: list[WindowInfo] = []
             for wid in reversed(list(ids)):  # la lista va de atrás a delante
                 window = self._display.create_resource_object("window", wid)

@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from gamepal.texts import tr
+
 ALLOWED_HOSTS = frozenset({"huggingface.co", "github.com"})
 CHUNK = 1 << 20
 
@@ -57,7 +59,7 @@ def download(
 ) -> Path:
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
-        raise DownloadError(f"Origen no permitido: {url}")
+        raise DownloadError(tr(f"Origen no permitido: {url}", f"Source not allowed: {url}"))
     if present(dest, size):
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -78,29 +80,43 @@ def download(
         client.stream("GET", url, headers=headers) as response,
     ):
         if response.url.scheme != "https":
-            raise DownloadError("Redirección insegura")
+            raise DownloadError(tr("Redirección insegura", "Unsafe redirect"))
         if have and response.status_code == 200:
             # El servidor no admite reanudar: se empieza de cero.
             have = 0
             digest = hashlib.sha256()
         elif response.status_code not in (200, 206):
-            raise DownloadError(f"El servidor respondió {response.status_code}")
+            raise DownloadError(
+                tr(f"El servidor respondió {response.status_code}", f"The server answered {response.status_code}")
+            )
         received = have
         with part.open("ab" if have else "wb") as out:
             for chunk in response.iter_bytes(CHUNK):
                 if stop is not None and stop.is_set():
-                    raise DownloadCancelled("Descarga cancelada")
+                    raise DownloadCancelled(tr("Descarga cancelada", "Download cancelled"))
                 received += len(chunk)
                 if received > size:
-                    raise DownloadError("El fichero es más grande de lo esperado")
+                    raise DownloadError(
+                        tr("El fichero es más grande de lo esperado", "The file is larger than expected")
+                    )
                 out.write(chunk)
                 digest.update(chunk)
                 if progress is not None:
                     progress(received, size)
     if received != size:
-        raise DownloadError(f"Descarga incompleta ({received} de {size} bytes); vuelve a intentarlo para reanudar")
+        raise DownloadError(
+            tr(
+                f"Descarga incompleta ({received} de {size} bytes); vuelve a intentarlo para reanudar",
+                f"Incomplete download ({received} of {size} bytes); try again to resume",
+            )
+        )
     if digest.hexdigest() != sha256:
         part.unlink(missing_ok=True)
-        raise DownloadError("El fichero descargado no coincide con su huella SHA-256; se ha descartado")
+        raise DownloadError(
+            tr(
+                "El fichero descargado no coincide con su huella SHA-256; se ha descartado",
+                "The downloaded file does not match its SHA-256 fingerprint; it has been discarded",
+            )
+        )
     os.replace(part, dest)
     return dest

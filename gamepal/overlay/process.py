@@ -10,6 +10,7 @@ import os
 from gamepal.bus import EventBus
 from gamepal.events import StatusChanged
 from gamepal.paths import module_command
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,11 @@ class OverlayProcess:
             now = loop.time()
             failures = [t for t in failures if now - t < RESTART_WINDOW_S] + [now]
             if len(failures) > MAX_RESTARTS:
-                self._bus.publish(StatusChanged(component="overlay", state="error", detail=f"Se cerró: {detail}"))
+                self._bus.publish(
+                    StatusChanged(
+                        component="overlay", state="error", detail=tr(f"Se cerró: {detail}", f"It closed: {detail}")
+                    )
+                )
                 return
             log.warning("El overlay se cerró (%s); se reinicia", detail)
             await asyncio.sleep(1)

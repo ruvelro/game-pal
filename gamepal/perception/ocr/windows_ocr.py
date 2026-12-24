@@ -14,6 +14,7 @@ import numpy as np
 from gamepal.capture.base import RGBImage
 from gamepal.events import Box, TextLine
 from gamepal.perception.ocr.base import reading_order
+from gamepal.texts import tr
 
 # Códigos de idioma del perfil (ISO 639-1) a la etiqueta de Windows preferida.
 _LANGS = {
@@ -57,7 +58,12 @@ class WindowsOcrEngine:
             from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
             from winrt.windows.media.ocr import OcrEngine
         except ImportError as exc:
-            raise RuntimeError("Windows OCR necesita Windows 10 o posterior y los paquetes winrt") from exc
+            raise RuntimeError(
+                tr(
+                    "Windows OCR necesita Windows 10 o posterior y los paquetes winrt",
+                    "Windows OCR needs Windows 10 or later and the winrt packages",
+                )
+            ) from exc
         self._async_status: Any = AsyncStatus
         self._bitmap: Any = SoftwareBitmap
         self._bgra8: Any = BitmapPixelFormat.BGRA8
@@ -68,7 +74,10 @@ class WindowsOcrEngine:
         engine = engine or OcrEngine.try_create_from_user_profile_languages()
         if engine is None:
             raise RuntimeError(
-                "Windows no tiene ningún idioma de OCR instalado. Añade uno en Configuración › Hora e idioma."
+                tr(
+                    "Windows no tiene ningún idioma de OCR instalado. Añade uno en Configuración › Hora e idioma.",
+                    "Windows has no OCR language installed. Add one in Settings › Time & language.",
+                )
             )
         self._engine: Any = engine
         self.language = str(engine.recognizer_language.language_tag)
@@ -99,7 +108,7 @@ class WindowsOcrEngine:
             status = operation.wait(_TIMEOUT_SECONDS)
             if status == self._async_status.STARTED:
                 operation.cancel()
-                raise RuntimeError("Windows OCR no respondió a tiempo")
+                raise RuntimeError(tr("Windows OCR no respondió a tiempo", "Windows OCR did not answer in time"))
             result = operation.get_results()
         lines: list[TextLine] = []
         for ocr_line in result.lines:

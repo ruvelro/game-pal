@@ -24,6 +24,7 @@ from gamepal.perception.text import normalize
 from gamepal.privacy import said
 from gamepal.providers import Message, Provider, ProviderError
 from gamepal.storage import open_database
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -195,12 +196,18 @@ class MemoryService:
         await self.close()
         self.profile = profile
         if profile is None or not self.enabled:
-            self._bus.publish(StatusChanged(component="memory", state="idle", detail="Memoria desactivada"))
+            self._bus.publish(
+                StatusChanged(component="memory", state="idle", detail=tr("Memoria desactivada", "Memory off"))
+            )
             return
         self.store = MemoryStore(self._path)
         self.session = self.store.start(profile)
         self._task = asyncio.create_task(self._listen(), name="memory")
-        self._bus.publish(StatusChanged(component="memory", state="ready", detail="Recordando esta sesión"))
+        self._bus.publish(
+            StatusChanged(
+                component="memory", state="ready", detail=tr("Recordando esta sesión", "Remembering this session")
+            )
+        )
 
     async def close(self) -> None:
         if self._task is not None:
