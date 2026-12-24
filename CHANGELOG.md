@@ -18,6 +18,7 @@ Arreglos de una auditoría completa del proyecto.
 - La descarga de conocimiento se conecta a la dirección que ha comprobado: un nombre que cambia de dirección a media descarga ya no la lleva a tu equipo ni a tu red.
 - La clave de tu servidor de modelos solo se envía al servidor para el que la guardaste. Si cambias la dirección, hay que escribirla otra vez.
 - En Linux, otro usuario del equipo no puede usar el enlace con el que se abre el navegador ni pedir que se abra.
+- La wiki de Stardew Valley vuelve a responder: la descarga de conocimiento y las fichas al momento van por HTTP/2, que es lo único que acepta. Si un sitio exige una comprobación de navegador, se dice tal cual en vez de un «error 403».
 - Las voces de Piper y los modelos de Whisper se descargan de una revisión fija; las voces recomendadas, además, con su hash.
 - Los datos de Stardew Valley que vienen de su wiki llevan su licencia (CC BY-NC-SA 3.0) y su atribución.
 

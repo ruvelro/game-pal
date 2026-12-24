@@ -214,7 +214,11 @@ class SystemTts:
                 "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
                 f"{pick}$s.Rate={rate};"
                 "$r=New-Object IO.StreamReader([Console]::OpenStandardInput(),[Text.Encoding]::UTF8);"
-                "$s.Speak($r.ReadToEnd())"
+                "$t=$r.ReadToEnd();"
+                # Solo para las pruebas: sin altavoz, la frase se sintetiza a ninguna parte y se devuelve lo leído.
+                "if($env:GAMEPAL_TTS_DRY){$s.SetOutputToNull();"
+                "[Console]::Out.Write(($t.ToCharArray()|%{[int]$_}) -join ',')};"
+                "$s.Speak($t)"
             )
             return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
         for tool in ("spd-say", "espeak-ng", "espeak"):

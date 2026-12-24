@@ -102,6 +102,8 @@ class Fetcher:
             timeout=httpx.Timeout(20, connect=10),
             follow_redirects=False,
             transport=transport,
+            # Hay sitios (wikis tras Cloudflare) que solo atienden por HTTP/2 a quien no es un navegador.
+            http2=transport is None,
         )
         self._robots: dict[str, RobotFileParser | None] = {}
         self._last: dict[str, float] = {}
@@ -246,6 +248,12 @@ class Fetcher:
                     if response.status_code == 304:
                         sent = headers or {}
                         return Page(current, "", b"", sent.get("If-None-Match"), sent.get("If-Modified-Since"), True)
+                    if response.headers.get("cf-mitigated") == "challenge":
+                        # El sitio pide una comprobación de navegador. No se intenta saltar: se dice tal cual.
+                        raise FetchError(
+                            f"{host} solo deja entrar a navegadores (comprobación anti-bots): no se puede descargar",
+                            response.status_code,
+                        )
                     if response.status_code >= 400:
                         raise FetchError(f"HTTP {response.status_code} en {current}", response.status_code)
                     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()

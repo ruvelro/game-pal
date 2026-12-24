@@ -13,16 +13,14 @@ El asistente los usa como dato exacto: así no tiene que recordar tiempos de cul
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import time
-import urllib.parse
-import urllib.request
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 
 API = "https://stardewvalleywiki.com/mediawiki/api.php"
@@ -64,10 +62,11 @@ HEADER = (
 
 
 def api(params: dict[str, str]) -> dict[str, Any]:
-    url = API + "?" + urllib.parse.urlencode({**params, "format": "json", "formatversion": "2"})
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 - URL fija de la wiki
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
-        data: dict[str, Any] = json.load(response)
+    # Por HTTP/2: la wiki no atiende por HTTP/1.1 a quien no es un navegador.
+    with httpx.Client(http2=True, headers={"User-Agent": USER_AGENT}, timeout=30) as client:
+        response = client.get(API, params={**params, "format": "json", "formatversion": "2"})
+        response.raise_for_status()
+        data: dict[str, Any] = response.json()
     time.sleep(1)  # una petición por segundo: la wiki es de la comunidad
     return data
 
