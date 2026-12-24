@@ -121,6 +121,10 @@ def test_voice_models_are_pinned() -> None:
     from gamepal.voice.models import PIPER_DEFAULT_VOICES
 
     assert set(PIPER_DEFAULT_VOICES.values()) <= set(PIPER_SHA256)
+
+
+def test_whisper_models_offered_by_the_gui_are_pinned() -> None:
+    pytest.importorskip("faster_whisper")  # no hay paquete para todas las plataformas (Windows ARM64)
     for name in ("tiny", "base", "small", "medium", "large-v3-turbo"):
         assert whisper_revision(name) in WHISPER_REVISIONS.values()
     assert whisper_revision("alguien/otro-modelo") is None
