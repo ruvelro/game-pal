@@ -138,7 +138,8 @@ def test_validation_errors_never_echo_what_was_sent(client: TestClient) -> None:
 
 
 def test_an_unknown_hotkey_is_rejected_before_it_disables_the_rest(client: TestClient) -> None:  # noqa: F811
-    pytest.importorskip("pynput.keyboard")
+    # Sin entorno gráfico (la CI de Linux) pynput no carga y no hay atajos que comprobar.
+    pytest.importorskip("pynput.keyboard", exc_type=ImportError)
     response = client.patch("/api/config", json={"output": {"overlay": {"chat_key": "<arrowup>"}}}, headers=AUTH)
     assert response.status_code == 422
     assert "Atajo" in response.json()["detail"]
