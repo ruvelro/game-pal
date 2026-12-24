@@ -17,6 +17,9 @@ from gamepal.texts import tr
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
+# El perfil que se usa con un juego del que no hay perfil propio: sin pantallas, solo lectura y modelo.
+GENERIC_PROFILE_ID = "generic"
+
 Region = Literal["top", "center", "bottom", "left", "right", "any"]
 Output = Literal["overlay", "text", "voice"]
 

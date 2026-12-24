@@ -30,22 +30,6 @@ SEASON_NAMES = {
     "es": {"spring": "primavera", "summer": "verano", "fall": "otoño", "winter": "invierno"},
     "en": {"spring": "spring", "summer": "summer", "fall": "fall", "winter": "winter"},
 }
-PLACE_NAMES = {
-    "es": {
-        "pierre": "Pierre",
-        "joja": "JojaMart",
-        "oasis": "Oasis",
-        "traveling_cart": "carrito ambulante",
-        "egg_festival": "Festival del Huevo",
-    },
-    "en": {
-        "pierre": "Pierre",
-        "joja": "JojaMart",
-        "oasis": "Oasis",
-        "traveling_cart": "Traveling Cart",
-        "egg_festival": "Egg Festival",
-    },
-}
 TEXT = {
     "es": {
         "days": "días", "day": "día", "regrow": "vuelve a dar cada {n} {days}",
@@ -131,6 +115,8 @@ class Table:
     entries: list[dict[str, Any]]
     # Sitios que solo abren un día al año (festivales): {"egg_festival": {"season": "spring", "day": 13}}.
     events: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Nombre de cada tienda o sitio por idioma: {"traveling_cart": {"es": "carrito ambulante", "en": "Traveling Cart"}}.
+    places: dict[str, dict[str, str]] = field(default_factory=dict)
     # (palabras normalizadas, fila) de cada nombre en cada idioma, para buscar lo que se menciona.
     names: list[tuple[tuple[str, ...], int]] = field(default_factory=list)
 
@@ -179,6 +165,11 @@ def load_tables(loaded: LoadedProfile) -> list[Table]:
             keywords={lang: [str(k) for k in values] for lang, values in (raw.get("keywords") or {}).items()},
             entries=entries,
             events={str(k): dict(v) for k, v in (raw.get("events") or {}).items() if isinstance(v, dict)},
+            places={
+                str(k): {str(lang): str(name) for lang, name in v.items()}
+                for k, v in (raw.get("places") or {}).items()
+                if isinstance(v, dict)
+            },
         )
         for index, entry in enumerate(entries):
             seed = entry.get("seed") or {}
@@ -397,7 +388,11 @@ class Reference:
     def _row(self, table: Table, entry: dict[str, Any], today: Today | None, language: str) -> str:
         text = TEXT.get(language, TEXT["en"])
         seasons = SEASON_NAMES.get(language, SEASON_NAMES["en"])
-        places = PLACE_NAMES.get(language, PLACE_NAMES["en"])
+
+        def place(key: str) -> str:
+            names = table.places.get(key, {})
+            return names.get(language) or names.get("en") or key
+
         names = entry["names"]
         local, english = names.get(language) or names.get("en", ""), names.get("en", "")
         label = f"{local} ({english})" if english and english != local else local
@@ -421,7 +416,7 @@ class Reference:
             seed_names = seed.get("names") or {}
             seed_name = seed_names.get(language) or seed_names.get("en", "")
             prices = ", ".join(
-                f"{places.get(k, k)} {v} g{self._event_note(table, k, today, language)}"
+                f"{place(k)} {v} g{self._event_note(table, k, today, language)}"
                 for k, v in (seed.get("prices") or {}).items()
             )
             parts.append(f"{text['seed']} «{seed_name}»" + (f" {text['buy']}: {prices}" if prices else ""))
