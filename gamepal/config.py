@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from gamepal.texts import tr
+
 OcrBackendName = Literal["rapidocr", "apple-vision", "windows-ocr", "none"]
 
 
@@ -315,7 +317,7 @@ def load_config(path: Path) -> AppConfig:
         return first_run_config()
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
-        raise ValueError(f"{path} no contiene un objeto YAML")
+        raise ValueError(tr(f"{path} no contiene un objeto YAML", f"{path} does not contain a YAML object"))
     return AppConfig.model_validate(migrate(raw))
 
 

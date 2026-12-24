@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel
 
 from gamepal.profiles.loader import LoadedProfile
+from gamepal.texts import tr
 
 
 def _references(node: Any) -> Iterator[str]:
@@ -48,14 +49,21 @@ def lint(loaded: LoadedProfile) -> list[str]:
         return [f"No se pudo leer el vocabulario: {exc}"]
     for relative in profile.vocabulary.files:
         if not (loaded.root / relative).is_file():
-            warnings.append(f"Falta el fichero de vocabulario '{relative}'")
+            warnings.append(
+                tr(f"Falta el fichero de vocabulario '{relative}'", f"The vocabulary file '{relative}' is missing")
+            )
     for screen in profile.screens:
         for name in sorted(set(_references(screen))):
             if name not in declared:
-                warnings.append(f"La pantalla '{screen.id}' usa el vocabulario '{name}', que no está declarado")
+                warnings.append(
+                    tr(
+                        f"La pantalla '{screen.id}' usa el vocabulario '{name}', que no está declarado",
+                        f"The screen '{screen.id}' uses the vocabulary '{name}', which is not declared",
+                    )
+                )
     for role in profile.prompts:
         try:
             loaded.read_prompt(role)
         except OSError:
-            warnings.append(f"Falta el prompt '{role}'")
+            warnings.append(tr(f"Falta el prompt '{role}'", f"The prompt '{role}' is missing"))
     return warnings

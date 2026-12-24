@@ -24,6 +24,7 @@ from gamepal.providers.anthropic_provider import DEFAULT_FAST_MODEL, DEFAULT_MOD
 from gamepal.providers.base import Capabilities, ChatResult, Message, ModelTraits, Provider, ProviderError, Usage
 from gamepal.providers.openai_compat import LocalOpenAIProvider, OpenAIProvider, OpenRouterProvider
 from gamepal.security import is_private_host
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +102,12 @@ class ProviderHub:
         if cfg.provider.kind == "managed":
             endpoint = self._local_endpoint()
             if endpoint is None:
-                raise ProviderError("El motor local no está en marcha; revisa la página Modelos")
+                raise ProviderError(
+                    tr(
+                        "El motor local no está en marcha; revisa la página Modelos",
+                        "The local engine is not running; check the Models page",
+                    )
+                )
             url, key = endpoint
             # La carga de un modelo grande en el primer uso puede tardar: margen extra.
             return LocalOpenAIProvider(
@@ -157,12 +163,17 @@ class ProviderHub:
         if name not in self._clients:
             factory = self._factories.get(name)
             if factory is None:
-                raise ProviderError(f"Proveedor desconocido: {name}")
+                raise ProviderError(tr(f"Proveedor desconocido: {name}", f"Unknown provider: {name}"))
             key = None
             if name != "local":
                 key = self._secret(name)
                 if not key:
-                    raise ProviderError(f"Falta la clave de {name}; añádela en la página Modelos")
+                    raise ProviderError(
+                        tr(
+                            f"Falta la clave de {name}; añádela en la página Modelos",
+                            f"The {name} key is missing; add it on the Models page",
+                        )
+                    )
             self._clients[name] = factory(self._config(), key)
         return self._clients[name]
 
@@ -217,7 +228,10 @@ class RoutedProvider:
             targets = [target for target in targets if stays_home(config, target[0])]
             if not targets:
                 raise ProviderError(
-                    "La captura de pantalla no se envía fuera de tu equipo: actívalo en Modelos si lo quieres"
+                    tr(
+                        "La captura de pantalla no se envía fuera de tu equipo: actívalo en Modelos si lo quieres",
+                        "The screenshot is not sent outside your computer: turn it on in Models if you want it",
+                    )
                 )
         return targets
 
@@ -272,7 +286,9 @@ class RoutedProvider:
                 continue
             self._record(provider, result.model or chosen, True, started, result.usage, index > 0)
             return result
-        raise last or ProviderError("No hay ningún proveedor disponible para esta tarea")
+        raise last or ProviderError(
+            tr("No hay ningún proveedor disponible para esta tarea", "No provider is available for this task")
+        )
 
     async def chat_stream(
         self,
@@ -312,7 +328,9 @@ class RoutedProvider:
                 continue
             self._record(provider, chosen, True, started, usage, index > 0)
             return
-        raise last or ProviderError("No hay ningún proveedor disponible para esta tarea")
+        raise last or ProviderError(
+            tr("No hay ningún proveedor disponible para esta tarea", "No provider is available for this task")
+        )
 
     async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
         provider, chosen = self._targets(model)[0]

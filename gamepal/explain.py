@@ -16,7 +16,19 @@ from gamepal.texts import tr
 __all__ = ["EMPTY_ANSWER", "OUT_OF_ROOM", "explain_error"]
 
 _PROVIDER = re.compile(r"\b(local|openai|openrouter|anthropic|claude)\b", re.IGNORECASE)
-_STATUS = re.compile(r"respondió (\d{3})")
+_STATUS = re.compile(r"(?:respondió|answered) (\d{3})")
+# Los mensajes de los proveedores salen en el idioma de la interfaz: se reconocen en los dos.
+_NO_MODEL = ("no hay modelo seleccionado", "no model selected")
+_UNREACHABLE = ("no se pudo contactar", "could not reach")
+_BAD_KEY = ("rechazó la clave", "rejected the api key")
+_LIMIT = ("límite", "limit")
+_CUT = ("se cortó la conexión", "was cut", "timed out", "timeout")
+
+
+def _says(lowered: str, phrases: tuple[str, ...]) -> bool:
+    return any(phrase in lowered for phrase in phrases)
+
+
 # Cómo dice cada servidor que no tiene el modelo: Ollama («model "x" not found», y desde la 0.40 un 502
 # «no available node advertises the requested model»), LM Studio, llama.cpp y vLLM.
 _MISSING_MODEL = re.compile(
@@ -54,25 +66,25 @@ def explain_error(message: str, config: AppConfig) -> str:
         server = server_name(url)
         model = config.provider.model
         if config.provider.kind == "managed":
-            if "no hay modelo seleccionado" in lowered:
+            if _says(lowered, _NO_MODEL):
                 return tr(
                     f"Aún no has elegido el modelo de IA. Instala uno {page_es} o con el asistente.",
                     f"You have not picked the AI model yet. Install one {page_en} or with the wizard.",
                 )
-            if status is not None or "no se pudo contactar" in lowered:
+            if status is not None or _says(lowered, _UNREACHABLE):
                 return tr(
                     "El motor de game-pal ha fallado al responder. Si pasa a menudo, prueba un modelo más "
                     f"pequeño {page_es}.",
                     f"game-pal's engine failed to answer. If it happens often, try a smaller model {page_en}.",
                 )
-        if "no hay modelo seleccionado" in lowered:
+        if _says(lowered, _NO_MODEL):
             return tr(
                 f"Aún no has elegido el modelo de IA. Elígelo {page_es}; si {server} ya está abierto, "
                 "game-pal lo elige solo en unos segundos.",
                 f"You have not picked the AI model yet. Pick it {page_en}; if {server} is already open, "
                 "game-pal picks it by itself in a few seconds.",
             )
-        if "no se pudo contactar" in lowered:
+        if _says(lowered, _UNREACHABLE):
             return tr(
                 f"No consigo hablar con {server} en {url}. ¿Está abierto? "
                 f"Si usas otro programa de modelos, elígelo {page_es}.",
@@ -105,27 +117,27 @@ def explain_error(message: str, config: AppConfig) -> str:
 
     cloud = CLOUD_NAMES.get(who, "")
     if cloud:
-        if "no hay modelo seleccionado" in lowered:
+        if _says(lowered, _NO_MODEL):
             return tr(
                 f"Falta elegir el modelo de {cloud} {page_es}.", f"The {cloud} model has not been picked {page_en}."
             )
-        if "rechazó la clave" in lowered or status in (401, 403):
+        if _says(lowered, _BAD_KEY) or status in (401, 403):
             return tr(
                 f"{cloud} no acepta la clave de API: puede que no sea válida o haya caducado. Cámbiala {page_es}.",
                 f"{cloud} does not accept the API key: it may be invalid or expired. Change it {page_en}.",
             )
-        if "límite" in lowered or status == 429:
+        if _says(lowered, _LIMIT) or status == 429:
             return tr(
                 f"{cloud} dice que has superado tu límite de uso. Espera un poco o revisa tu cuenta.",
                 f"{cloud} says you have gone over your usage limit. Wait a little or check your account.",
             )
-        if "no se pudo contactar" in lowered:
+        if _says(lowered, _UNREACHABLE):
             return tr(
                 f"No consigo conectar con {cloud}. Comprueba tu conexión a internet.",
                 f"I cannot connect to {cloud}. Check your internet connection.",
             )
 
-    if "se cortó la conexión" in lowered or "timed out" in lowered or "timeout" in lowered:
+    if _says(lowered, _CUT):
         return tr(
             "El modelo ha tardado demasiado o se ha cortado la conexión. "
             f"Si pasa a menudo, prueba un modelo más pequeño {page_es}.",

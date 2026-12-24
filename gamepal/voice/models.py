@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from gamepal.texts import tr
+
 log = logging.getLogger(__name__)
 
 ALLOWED_HOSTS = frozenset(
@@ -105,7 +107,7 @@ def piper_artifacts(voice: str) -> tuple[Artifact, Artifact]:
     """Ficheros de una voz de Piper a partir de su id: es_ES-davefx-medium."""
     parts = voice.split("-")
     if len(parts) != 3 or "_" not in parts[0] or not all(p.replace("_", "").isalnum() for p in parts):
-        raise ModelDownloadError(f"Id de voz de Piper no válido: {voice}")
+        raise ModelDownloadError(tr(f"Id de voz de Piper no válido: {voice}", f"Invalid Piper voice id: {voice}"))
     locale, speaker, quality = parts
     folder = f"{PIPER_BASE}/{locale.split('_')[0]}/{locale}/{speaker}/{quality}"
     return (
@@ -132,7 +134,7 @@ class ModelStore:
             return path
         parts = urlsplit(artifact.url)
         if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
-            raise ModelDownloadError(f"Origen no permitido: {artifact.url}")
+            raise ModelDownloadError(tr(f"Origen no permitido: {artifact.url}", f"Source not allowed: {artifact.url}"))
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".dl-", dir=path.parent)
         tmp = Path(tmp_name)
@@ -147,31 +149,54 @@ class ModelStore:
                 client.stream("GET", artifact.url) as response,
             ):
                 if response.status_code != 200:
-                    raise ModelDownloadError(f"{artifact.name}: el servidor respondió {response.status_code}")
+                    raise ModelDownloadError(
+                        tr(
+                            f"{artifact.name}: el servidor respondió {response.status_code}",
+                            f"{artifact.name}: the server answered {response.status_code}",
+                        )
+                    )
                 final = urlsplit(str(response.url))
                 if final.scheme != "https":
-                    raise ModelDownloadError(f"{artifact.name}: redirección insegura")
+                    raise ModelDownloadError(
+                        tr(f"{artifact.name}: redirección insegura", f"{artifact.name}: unsafe redirect")
+                    )
                 total = int(response.headers.get("content-length", 0)) or None
                 for chunk in response.iter_bytes(1 << 16):
                     received += len(chunk)
                     if received > MAX_DOWNLOAD_BYTES:
-                        raise ModelDownloadError(f"{artifact.name}: descarga demasiado grande")
+                        raise ModelDownloadError(
+                            tr(
+                                f"{artifact.name}: descarga demasiado grande",
+                                f"{artifact.name}: the download is too large",
+                            )
+                        )
                     out.write(chunk)
                     digest.update(chunk)
                     if progress is not None:
                         progress(artifact.name, received, total)
             if received < artifact.min_bytes:
-                raise ModelDownloadError(f"{artifact.name}: fichero incompleto ({received} bytes)")
+                raise ModelDownloadError(
+                    tr(
+                        f"{artifact.name}: fichero incompleto ({received} bytes)",
+                        f"{artifact.name}: incomplete file ({received} bytes)",
+                    )
+                )
             if artifact.sha256 and digest.hexdigest() != artifact.sha256:
-                raise ModelDownloadError(f"{artifact.name}: el hash no coincide")
+                raise ModelDownloadError(
+                    tr(f"{artifact.name}: el hash no coincide", f"{artifact.name}: the hash does not match")
+                )
             if artifact.name.endswith(".json"):
                 json.loads(tmp.read_text(encoding="utf-8"))
             os.replace(tmp, path)
             log.info("Modelo descargado: %s (%.1f MB)", artifact.name, received / 1e6)
             return path
         except httpx.HTTPError as exc:
-            raise ModelDownloadError(f"No se pudo descargar {artifact.name}: {exc}") from exc
+            raise ModelDownloadError(
+                tr(f"No se pudo descargar {artifact.name}: {exc}", f"Could not download {artifact.name}: {exc}")
+            ) from exc
         except ValueError as exc:
-            raise ModelDownloadError(f"{artifact.name} no es válido: {exc}") from exc
+            raise ModelDownloadError(
+                tr(f"{artifact.name} no es válido: {exc}", f"{artifact.name} is not valid: {exc}")
+            ) from exc
         finally:
             tmp.unlink(missing_ok=True)

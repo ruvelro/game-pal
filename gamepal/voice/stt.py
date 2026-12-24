@@ -14,6 +14,7 @@ import httpx
 import numpy as np
 
 from gamepal.security import validate_local_endpoint
+from gamepal.texts import tr
 from gamepal.voice.vad import SAMPLE_RATE, Audio
 
 log = logging.getLogger(__name__)
@@ -117,6 +118,11 @@ class LocalServerStt:
         with httpx.Client(timeout=60, follow_redirects=False, trust_env=False) as client:
             response = client.post(self._url, data=data, files={"file": ("audio.wav", to_wav(audio), "audio/wav")})
         if response.status_code >= 400:
-            raise RuntimeError(f"El servidor de transcripción respondió {response.status_code}")
+            raise RuntimeError(
+                tr(
+                    f"El servidor de transcripción respondió {response.status_code}",
+                    f"The transcription server answered {response.status_code}",
+                )
+            )
         body = response.json()
         return str(body.get("text", "")).strip() if isinstance(body, dict) else ""

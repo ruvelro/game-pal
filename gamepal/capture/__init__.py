@@ -13,6 +13,7 @@ from gamepal.capture.base import (
     downscale,
     match_window,
 )
+from gamepal.texts import tr
 
 __all__ = [
     "CaptureBackend",
@@ -39,4 +40,4 @@ def create_backend() -> CaptureBackend:
         from gamepal.capture.linux import X11Capture
 
         return X11Capture()
-    raise CaptureUnavailableError(f"Sistema no soportado: {sys.platform}")
+    raise CaptureUnavailableError(tr(f"Sistema no soportado: {sys.platform}", f"Unsupported system: {sys.platform}"))

@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from gamepal.profiles import LoadedProfile, ProfileError
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -167,7 +168,7 @@ def load_tables(loaded: LoadedProfile) -> list[Table]:
     for relative in loaded.profile.reference:
         path = loaded.path(relative, f"La tabla {relative}")
         if not path.is_file() or path.stat().st_size > MAX_REFERENCE_BYTES:
-            raise ProfileError(f"No se puede leer la tabla {relative}")
+            raise ProfileError(tr(f"No se puede leer la tabla {relative}", f"The table {relative} cannot be read"))
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         entries = [e for e in raw.get("entries", []) if isinstance(e, dict) and isinstance(e.get("names"), dict)]
         table = Table(
@@ -195,7 +196,7 @@ def load_festivals(loaded: LoadedProfile) -> list[Festival]:
         return []
     path = loaded.path(relative, f"La tabla {relative}")
     if not path.is_file() or path.stat().st_size > MAX_REFERENCE_BYTES:
-        raise ProfileError(f"No se puede leer la tabla {relative}")
+        raise ProfileError(tr(f"No se puede leer la tabla {relative}", f"The table {relative} cannot be read"))
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     found: list[Festival] = []
     for item in raw.get("festivals") or []:

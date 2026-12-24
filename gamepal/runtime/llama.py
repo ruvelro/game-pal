@@ -34,6 +34,7 @@ import httpx
 from gamepal.runtime.catalog import Catalog, ModelEntry, RuntimeVariant
 from gamepal.runtime.downloads import download, present
 from gamepal.security import new_token
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -66,16 +67,21 @@ def extract(archive: Path, dest: Path) -> None:
         with zipfile.ZipFile(archive) as bundle:
             total = sum(info.file_size for info in bundle.infolist())
             if total > MAX_EXTRACTED_BYTES:
-                raise EngineError("El paquete del motor es demasiado grande")
+                raise EngineError(tr("El paquete del motor es demasiado grande", "The engine package is too large"))
             for info in bundle.infolist():
                 if not _inside(dest, dest / info.filename):
-                    raise EngineError(f"Ruta no permitida en el paquete: {info.filename}")
+                    raise EngineError(
+                        tr(
+                            f"Ruta no permitida en el paquete: {info.filename}",
+                            f"Path not allowed in the package: {info.filename}",
+                        )
+                    )
             bundle.extractall(dest)  # noqa: S202 - todas las rutas comprobadas arriba
         return
     with tarfile.open(archive, "r:gz") as bundle:
         members = bundle.getmembers()
         if sum(m.size for m in members) > MAX_EXTRACTED_BYTES:
-            raise EngineError("El paquete del motor es demasiado grande")
+            raise EngineError(tr("El paquete del motor es demasiado grande", "The engine package is too large"))
         # El filtro «data» rechaza rutas absolutas, «..», dispositivos y enlaces que salgan de dest.
         bundle.extractall(dest, filter="data")
 
@@ -134,7 +140,9 @@ class LlamaRuntime:
             name = "llama-server.exe" if variant.os == "windows" else "llama-server"
             binary = next((p for p in staging.rglob(name) if p.is_file()), None)
             if binary is None:
-                raise EngineError("El paquete no contiene llama-server")
+                raise EngineError(
+                    tr("El paquete no contiene llama-server", "The package does not contain llama-server")
+                )
             if os.name == "posix":
                 for item in binary.parent.iterdir():
                     if item.is_file() and not item.suffix:
@@ -271,13 +279,18 @@ class LlamaRuntime:
         async with httpx.AsyncClient(trust_env=False, timeout=2) as client:
             for _ in range(START_TIMEOUT_S * 4):
                 if server.process.returncode is not None:
-                    raise EngineError(f"El motor se cerró al arrancar (código {server.process.returncode})")
+                    raise EngineError(
+                        tr(
+                            f"El motor se cerró al arrancar (código {server.process.returncode})",
+                            f"The engine quit while starting (code {server.process.returncode})",
+                        )
+                    )
                 with contextlib.suppress(httpx.HTTPError):
                     response = await client.get(url)
                     if response.status_code == 200:
                         return
                 await asyncio.sleep(0.25)
-        raise EngineError("El motor no respondió a tiempo")
+        raise EngineError(tr("El motor no respondió a tiempo", "The engine did not answer in time"))
 
     def log_tail(self, lines: int = 8) -> str:
         try:

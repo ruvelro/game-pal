@@ -138,6 +138,21 @@ def test_windows_system_voice_reads_utf8_and_picks_the_language() -> None:
     assert "GetCultureInfo" not in SystemTts("es'); calc; ('")._build_command()[-1]  # type: ignore[index]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="ejecuta PowerShell de verdad")
+def test_windows_system_voice_really_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La orden entera en un Windows real: lee UTF-8, elige idioma y sintetiza sin error (a ninguna parte)."""
+    import subprocess
+
+    monkeypatch.setenv("GAMEPAL_TTS_DRY", "1")
+    text = "Riega la chirivía mañana, ¿vale?"
+    for language in ("es", "en", "zz"):  # un idioma sin voz instalada no debe romper nada
+        command = SystemTts(language)._build_command()
+        assert command is not None
+        done = subprocess.run(command, input=text.encode("utf-8"), capture_output=True, timeout=120, check=False)
+        assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+        assert done.stdout.decode("ascii").strip() == ",".join(str(ord(char)) for char in text)
+
+
 # Bases de datos ------------------------------------------------------------------------------
 
 

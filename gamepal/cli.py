@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from gamepal import __version__, ui_build
 from gamepal.paths import AppPaths, bundled_profiles_dir, default_paths
+from gamepal.texts import tr
 
 if TYPE_CHECKING:
     from gamepal.checks import Check
@@ -152,17 +153,27 @@ async def _when_ready(
             async with asyncio.timeout(60):
                 await _port_open(dev_port)
         except TimeoutError:
-            _say("Vite no arrancó a tiempo: revisa los mensajes de arriba.")
+            _say(
+                tr(
+                    "Vite no arrancó a tiempo: revisa los mensajes de arriba.",
+                    "Vite did not start in time: check the messages above.",
+                )
+            )
             return
     # A stderr y nunca al fichero de registro: el token no debe quedar guardado en disco.
-    _say(f"Abre la GUI con esta dirección (incluye tu token de sesión):\n  {url}")
+    _say(
+        tr(
+            f"Abre la GUI con esta dirección (incluye tu token de sesión):\n  {url}",
+            f"Open the GUI at this address (it includes your session token):\n  {url}",
+        )
+    )
     if should_open:
         webbrowser.open(entry_url())
     problems = blocking(await daemon_checks(daemon))
     if problems:
-        _say("\nAntes de pedir consejo, falta esto:")
+        _say(tr("\nAntes de pedir consejo, falta esto:", "\nBefore asking for advice, this is missing:"))
         _print_checks(problems, stream=sys.stderr)
-        _say("Vuelve a comprobarlo con «game-pal doctor».")
+        _say(tr("Vuelve a comprobarlo con «game-pal doctor».", "Check again with “game-pal doctor”."))
 
 
 async def _serve(
@@ -202,9 +213,19 @@ async def _serve(
             daemon,
             app.state.entry_url,
         )
-    _say(f"game-pal {__version__}: arrancando en http://127.0.0.1:{port}…")
+    _say(
+        tr(
+            f"game-pal {__version__}: arrancando en http://127.0.0.1:{port}…",
+            f"game-pal {__version__}: starting at http://127.0.0.1:{port}…",
+        )
+    )
     if dev_port is not None:
-        _say(f"Modo desarrollo: Vite en http://127.0.0.1:{dev_port}, con recarga en caliente.")
+        _say(
+            tr(
+                f"Modo desarrollo: Vite en http://127.0.0.1:{dev_port}, con recarga en caliente.",
+                f"Development mode: Vite at http://127.0.0.1:{dev_port}, with hot reload.",
+            )
+        )
     instance = paths.data_dir / INSTANCE_FILE
     # Solo el puerto: el token nunca se escribe en disco.
     instance.write_text(json.dumps({"port": port}), encoding="utf-8")
@@ -279,19 +300,43 @@ def cmd_run(args: argparse.Namespace, paths: AppPaths) -> int:
     try:
         load_config(paths.config_file)
     except Exception as exc:
-        print(f"La configuración de {paths.config_file} no es válida:\n{exc}", file=sys.stderr)
-        print("Corrígela o bórrala: game-pal creará una nueva con los valores por defecto.", file=sys.stderr)
+        print(
+            tr(
+                f"La configuración de {paths.config_file} no es válida:\n{exc}",
+                f"The settings in {paths.config_file} are not valid:\n{exc}",
+            ),
+            file=sys.stderr,
+        )
+        print(
+            tr(
+                "Corrígela o bórrala: game-pal creará una nueva con los valores por defecto.",
+                "Fix it or delete it: game-pal will create a new one with the default values.",
+            ),
+            file=sys.stderr,
+        )
         return 1
     port = _running_instance(paths)
     if port is not None:
         # Ya hay un game-pal abierto: se le pide que abra su GUI en lugar de arrancar otro.
-        print(f"game-pal ya está en marcha en el puerto {port}; se abre su ventana.", file=sys.stderr)
+        print(
+            tr(
+                f"game-pal ya está en marcha en el puerto {port}; se abre su ventana.",
+                f"game-pal is already running on port {port}; its window is opened.",
+            ),
+            file=sys.stderr,
+        )
         return 0 if _show_running(port) else 1
     dev: Path | None = None
     if args.dev:
         dev = ui_build.source_dir()
         if dev is None:
-            print("--dev solo funciona desde el repositorio de game-pal.", file=sys.stderr)
+            print(
+                tr(
+                    "--dev solo funciona desde el repositorio de game-pal.",
+                    "--dev only works from the game-pal repository.",
+                ),
+                file=sys.stderr,
+            )
             return 1
         try:
             ui_build.install(dev, _say)
@@ -301,7 +346,7 @@ def cmd_run(args: argparse.Namespace, paths: AppPaths) -> int:
     else:
         warning = ui_build.ensure_ui(_say)
         if warning:
-            _say(f"Aviso: {warning}")
+            _say(tr(f"Aviso: {warning}", f"Warning: {warning}"))
     tray = args.tray if args.tray is not None else bool(getattr(sys, "frozen", False))
     if tray and dev is None:
         try:
@@ -321,15 +366,26 @@ def cmd_doctor(args: argparse.Namespace, paths: AppPaths) -> int:
     if args.json:
         print(json.dumps([c.model_dump() for c in checks], ensure_ascii=False, indent=2))
         return 1 if problems else 0
-    print(f"game-pal {__version__} · comprobando este equipo\n")
+    print(
+        tr(f"game-pal {__version__} · comprobando este equipo\n", f"game-pal {__version__} · checking this computer\n")
+    )
     _print_checks(checks, stream=sys.stdout)
     print()
     if problems:
-        count = "1 cosa impide" if len(problems) == 1 else f"{len(problems)} cosas impiden"
-        print(f"{count} que game-pal te aconseje. Arréglalo y vuelve a comprobarlo con «game-pal doctor».")
-        print(f"Más ayuda: {HELP_URL}")
+        count = (
+            tr("1 cosa impide", "1 thing keeps")
+            if len(problems) == 1
+            else tr(f"{len(problems)} cosas impiden", f"{len(problems)} things keep")
+        )
+        print(
+            tr(
+                f"{count} que game-pal te aconseje. Arréglalo y vuelve a comprobarlo con «game-pal doctor».",
+                f"{count} game-pal from advising you. Fix it and check again with “game-pal doctor”.",
+            )
+        )
+        print(tr(f"Más ayuda: {HELP_URL}", f"More help: {HELP_URL}"))
         return 1
-    print("Todo listo: arranca game-pal y abre la GUI.")
+    print(tr("Todo listo: arranca game-pal y abre la GUI.", "All set: start game-pal and open the GUI."))
     return 0
 
 
@@ -354,14 +410,28 @@ def cmd_capture(args: argparse.Namespace, paths: AppPaths) -> int:
     backend = create_backend()
     window = match_window(backend.list_windows(), args.process or [], args.title, backend.foreground_pid())
     if window is None:
-        print("No encuentro esa ventana. Usa 'game-pal windows' para ver las disponibles.", file=sys.stderr)
+        print(
+            tr(
+                "No encuentro esa ventana. Usa 'game-pal windows' para ver las disponibles.",
+                "I cannot find that window. Use 'game-pal windows' to see the available ones.",
+            ),
+            file=sys.stderr,
+        )
         return 1
     image = backend.grab(window)
     if image is None:
-        print("La ventana desapareció antes de capturarla.", file=sys.stderr)
+        print(
+            tr("La ventana desapareció antes de capturarla.", "The window went away before it was captured."),
+            file=sys.stderr,
+        )
         return 1
     Image.fromarray(image, "RGB").save(args.out)
-    print(f"Guardado {args.out} ({image.shape[1]}x{image.shape[0]}) de «{window.title}»")
+    print(
+        tr(
+            f"Guardado {args.out} ({image.shape[1]}x{image.shape[0]}) de «{window.title}»",
+            f"Saved {args.out} ({image.shape[1]}x{image.shape[0]}) of “{window.title}”",
+        )
+    )
     return 0
 
 
@@ -386,7 +456,12 @@ def cmd_ocr(args: argparse.Namespace, paths: AppPaths) -> int:
         for line in lines:
             b = line.box
             print(f"{line.confidence:.2f}  ({b.x:.2f},{b.y:.2f})  {line.text}")
-        print(f"{len(lines)} líneas en {elapsed:.0f} ms con {engine.name}")
+        print(
+            tr(
+                f"{len(lines)} líneas en {elapsed:.0f} ms con {engine.name}",
+                f"{len(lines)} lines in {elapsed:.0f} ms with {engine.name}",
+            )
+        )
     return 0
 
 
@@ -396,13 +471,18 @@ def cmd_profiles(args: argparse.Namespace, paths: AppPaths) -> int:
 
     profiles, errors = ProfileStore(bundled_profiles_dir(), paths.user_profiles_dir).discover()
     for loaded in profiles.values():
-        origin = "incluido" if loaded.bundled else "usuario"
+        origin = tr("incluido", "bundled") if loaded.bundled else tr("usuario", "user")
         screens = len(loaded.profile.screens)
-        print(f"{loaded.profile.id:<20} {loaded.profile.name:<24} {origin:<9} {screens} pantallas")
+        print(
+            tr(
+                f"{loaded.profile.id:<20} {loaded.profile.name:<24} {origin:<9} {screens} pantallas",
+                f"{loaded.profile.id:<20} {loaded.profile.name:<24} {origin:<9} {screens} screens",
+            )
+        )
         for warning in lint(loaded):
-            print(f"    aviso: {warning}")
+            print(tr(f"    aviso: {warning}", f"    warning: {warning}"))
     for name, error in errors.items():
-        print(f"\nERROR en {name}:\n{error}", file=sys.stderr)
+        print(tr(f"\nERROR en {name}:\n{error}", f"\nERROR in {name}:\n{error}"), file=sys.stderr)
     return 1 if errors else 0
 
 
@@ -413,8 +493,13 @@ def cmd_new_profile(args: argparse.Namespace, paths: AppPaths) -> int:
         paths.user_profiles_dir, args.id, args.name or args.id.replace("-", " ").title(),
         window=args.window, process=args.process, schema=bundled_profiles_dir() / "profile.schema.json",
     )  # fmt: skip
-    print(f"Perfil creado en {folder}")
-    print("Edita profile.yaml y vocabulary.yaml, y compruébalo con: game-pal profiles")
+    print(tr(f"Perfil creado en {folder}", f"Profile created in {folder}"))
+    print(
+        tr(
+            "Edita profile.yaml y vocabulary.yaml, y compruébalo con: game-pal profiles",
+            "Edit profile.yaml and vocabulary.yaml, and check it with: game-pal profiles",
+        )
+    )
     return 0
 
 
@@ -430,48 +515,96 @@ def cmd_schema(args: argparse.Namespace, paths: AppPaths) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="game-pal", description="Compañero de juego con IA, local y privado.")
+    parser = argparse.ArgumentParser(
+        prog="game-pal",
+        description=tr("Compañero de juego con IA, local y privado.", "AI gaming companion, local and private."),
+    )
     parser.add_argument("--version", action="version", version=f"game-pal {__version__}")
-    parser.add_argument("-v", "--verbose", action="store_true", help="registro detallado")
+    parser.add_argument("-v", "--verbose", action="store_true", help=tr("registro detallado", "verbose log"))
     sub = parser.add_subparsers(dest="command")
 
-    run = sub.add_parser("run", help="arranca game-pal y abre la GUI (por defecto)")
-    run.add_argument("--open", dest="open", action="store_true", default=None, help="abrir el navegador")
-    run.add_argument("--no-open", dest="open", action="store_false", help="no abrir el navegador")
-    run.add_argument("--tray", dest="tray", action="store_true", default=None, help="icono en la bandeja del sistema")
-    run.add_argument("--no-tray", dest="tray", action="store_false", help="sin icono en la bandeja")
-    run.add_argument("--dev", action="store_true", help="GUI desde Vite con recarga en caliente (desarrollo)")
+    run = sub.add_parser(
+        "run", help=tr("arranca game-pal y abre la GUI (por defecto)", "start game-pal and open the GUI (default)")
+    )
+    run.add_argument(
+        "--open", dest="open", action="store_true", default=None, help=tr("abrir el navegador", "open the browser")
+    )
+    run.add_argument(
+        "--no-open", dest="open", action="store_false", help=tr("no abrir el navegador", "do not open the browser")
+    )
+    run.add_argument(
+        "--tray",
+        dest="tray",
+        action="store_true",
+        default=None,
+        help=tr("icono en la bandeja del sistema", "icon in the system tray"),
+    )
+    run.add_argument("--no-tray", dest="tray", action="store_false", help=tr("sin icono en la bandeja", "no tray icon"))
+    run.add_argument(
+        "--dev",
+        action="store_true",
+        help=tr("GUI desde Vite con recarga en caliente (desarrollo)", "GUI from Vite with hot reload (development)"),
+    )
     run.set_defaults(func=cmd_run)
 
-    doctor = sub.add_parser("doctor", help="comprueba que todo está listo y explica cómo arreglar lo que falte")
+    doctor = sub.add_parser(
+        "doctor",
+        help=tr(
+            "comprueba que todo está listo y explica cómo arreglar lo que falte",
+            "check that everything is ready and explain how to fix what is missing",
+        ),
+    )
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(func=cmd_doctor)
 
-    sub.add_parser("windows", help="lista las ventanas que se pueden capturar").set_defaults(func=cmd_windows)
+    sub.add_parser(
+        "windows", help=tr("lista las ventanas que se pueden capturar", "list the windows that can be captured")
+    ).set_defaults(func=cmd_windows)
 
-    capture = sub.add_parser("capture", help="captura una ventana una vez y la guarda en PNG")
-    capture.add_argument("--title", help="subcadena del título de la ventana")
-    capture.add_argument("--process", action="append", help="nombre del ejecutable (repetible)")
+    capture = sub.add_parser(
+        "capture", help=tr("captura una ventana una vez y la guarda en PNG", "capture a window once and save it as PNG")
+    )
+    capture.add_argument("--title", help=tr("subcadena del título de la ventana", "substring of the window title"))
+    capture.add_argument(
+        "--process",
+        action="append",
+        help=tr("nombre del ejecutable (repetible)", "name of the executable (repeatable)"),
+    )
     capture.add_argument("--out", default="captura.png")
     capture.set_defaults(func=cmd_capture)
 
-    ocr = sub.add_parser("ocr", help="lee el texto de una imagen")
+    ocr = sub.add_parser("ocr", help=tr("lee el texto de una imagen", "read the text of an image"))
     ocr.add_argument("image")
     ocr.add_argument("--backend", choices=["rapidocr", "apple-vision", "windows-ocr"], default=None)
     ocr.add_argument("--lang", default="en")
     ocr.add_argument("--json", action="store_true")
     ocr.set_defaults(func=cmd_ocr)
 
-    sub.add_parser("profiles", help="lista y valida los perfiles de juego").set_defaults(func=cmd_profiles)
+    sub.add_parser(
+        "profiles", help=tr("lista y valida los perfiles de juego", "list and validate the game profiles")
+    ).set_defaults(func=cmd_profiles)
 
-    new = sub.add_parser("new-profile", help="crea el esqueleto de un perfil de juego nuevo")
-    new.add_argument("id", help="identificador: minúsculas, dígitos y guiones (p. ej. hollow-knight)")
-    new.add_argument("--name", help="nombre del juego")
-    new.add_argument("--window", help="título de su ventana")
-    new.add_argument("--process", help="nombre del ejecutable, sin extensión")
+    new = sub.add_parser(
+        "new-profile",
+        help=tr("crea el esqueleto de un perfil de juego nuevo", "create the skeleton of a new game profile"),
+    )
+    new.add_argument(
+        "id",
+        help=tr(
+            "identificador: minúsculas, dígitos y guiones (p. ej. hollow-knight)",
+            "identifier: lowercase letters, digits and hyphens (e.g. hollow-knight)",
+        ),
+    )
+    new.add_argument("--name", help=tr("nombre del juego", "name of the game"))
+    new.add_argument("--window", help=tr("título de su ventana", "title of its window"))
+    new.add_argument(
+        "--process", help=tr("nombre del ejecutable, sin extensión", "name of the executable, without extension")
+    )
     new.set_defaults(func=cmd_new_profile)
 
-    schema = sub.add_parser("schema", help="exporta el JSON Schema de los perfiles")
+    schema = sub.add_parser(
+        "schema", help=tr("exporta el JSON Schema de los perfiles", "export the JSON Schema of the profiles")
+    )
     schema.add_argument("--out")
     schema.set_defaults(func=cmd_schema)
     return parser

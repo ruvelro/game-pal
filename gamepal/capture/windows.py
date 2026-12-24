@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from gamepal.capture.base import CaptureUnavailableError, RGBImage, WindowInfo
+from gamepal.texts import tr
 
 if sys.platform != "win32":  # pragma: no cover
     raise ImportError("Este módulo solo funciona en Windows")
@@ -111,7 +112,7 @@ class WindowsCapture:
             return True
 
         if not _user32.EnumWindows(_EnumProc(visit), 0):
-            raise CaptureUnavailableError("EnumWindows falló")
+            raise CaptureUnavailableError(tr("EnumWindows falló", "EnumWindows failed"))
         return found
 
     def foreground_pid(self) -> int | None:

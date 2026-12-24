@@ -78,7 +78,7 @@ def test_needs_install_follows_lockfile(ui_tree: tuple[Path, Path]) -> None:
 def test_ensure_ui_explains_missing_node(ui_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     source, static = ui_tree
     monkeypatch.setattr(ui_build.shutil, "which", lambda _: None)
-    assert ui_build.ensure_ui(lambda _: None) == ui_build.NODE_MISSING
+    assert ui_build.ensure_ui(lambda _: None) == ui_build.node_missing()
     # Con una compilación anterior, se usa esa y solo se avisa.
     _touch(static / "index.html", 2000)
     _touch(source / "src" / "App.tsx", 3000)

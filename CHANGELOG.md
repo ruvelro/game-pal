@@ -18,6 +18,7 @@ Arreglos de una auditoría completa del proyecto.
 - La descarga de conocimiento se conecta a la dirección que ha comprobado: un nombre que cambia de dirección a media descarga ya no la lleva a tu equipo ni a tu red.
 - La clave de tu servidor de modelos solo se envía al servidor para el que la guardaste. Si cambias la dirección, hay que escribirla otra vez.
 - En Linux, otro usuario del equipo no puede usar el enlace con el que se abre el navegador ni pedir que se abra.
+- La wiki de Stardew Valley vuelve a responder: la descarga de conocimiento y las fichas al momento van por HTTP/2, que es lo único que acepta. Si un sitio exige una comprobación de navegador, se dice tal cual en vez de un «error 403».
 - Las voces de Piper y los modelos de Whisper se descargan de una revisión fija; las voces recomendadas, además, con su hash.
 - Los datos de Stardew Valley que vienen de su wiki llevan su licencia (CC BY-NC-SA 3.0) y su atribución.
 
@@ -33,7 +34,7 @@ Arreglos de una auditoría completa del proyecto.
 - Una base de datos dañada (un apagón, un disco lleno) ya no impide arrancar: se aparta y se empieza con una nueva.
 - En Linux, game-pal ya no lee sus propias respuestas del overlay.
 - En Windows, la voz del sistema pronuncia bien tildes y eñes, habla en el idioma de las respuestas y no abre una ventana en cada frase.
-- Con la interfaz en inglés, lo que falta para empezar, la prueba de conexión y los errores salen en inglés.
+- Con la interfaz en inglés, lo que falta para empezar, la prueba de conexión, los errores y los avisos de estado salen en inglés; la línea de comandos sigue el idioma del sistema.
 - El coste se calcula también para modelos con fecha en el nombre.
 - Dos ajustes nuevos en la GUI: guardar el texto de las conversaciones en el registro (Memoria) y buscar fichas en la wiki de un perfil añadido por ti (Conocimiento).
 - En la GUI: atajos con Esc y flechas, aviso de sesión caducada, «Probar voz» dice por qué no suena, y el asistente no cambia a la nube solo por mirar su pestaña.

@@ -12,6 +12,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from gamepal.texts import tr
+
 log = logging.getLogger(__name__)
 
 Callback = Callable[[], None]
@@ -39,9 +41,14 @@ def check_combo(combo: str) -> None:
     try:
         keys = keyboard.HotKey.parse(combo)
     except ValueError as exc:
-        raise HotkeyError(f"Atajo no válido «{combo}»: usa nombres como <ctrl>+<alt>+p, <f8> o <esc>") from exc
+        raise HotkeyError(
+            tr(
+                f"Atajo no válido «{combo}»: usa nombres como <ctrl>+<alt>+p, <f8> o <esc>",
+                f"Invalid shortcut “{combo}”: use names like <ctrl>+<alt>+p, <f8> or <esc>",
+            )
+        ) from exc
     if not keys:
-        raise HotkeyError(f"Atajo vacío: «{combo}»")
+        raise HotkeyError(tr(f"Atajo vacío: «{combo}»", f"Empty shortcut: “{combo}”"))
 
 
 class Hotkeys:
@@ -61,9 +68,9 @@ class Hotkeys:
         try:
             keys = frozenset(self._canonical(k) for k in keyboard.HotKey.parse(combo))
         except ValueError as exc:
-            raise HotkeyError(f"Atajo no válido '{combo}': {exc}") from exc
+            raise HotkeyError(tr(f"Atajo no válido '{combo}': {exc}", f"Invalid shortcut '{combo}': {exc}")) from exc
         if not keys:
-            raise HotkeyError(f"Atajo vacío: '{combo}'")
+            raise HotkeyError(tr(f"Atajo vacío: '{combo}'", f"Empty shortcut: '{combo}'"))
         self._bindings.append((keys, on_press, on_release))
 
     def _canonical(self, key: Any) -> Any:
@@ -101,7 +108,12 @@ class Hotkeys:
         self._listener = keyboard.Listener(on_press=press, on_release=release)
         self._listener.start()
         if not self._listener.wait() and not self._listener.running:
-            raise HotkeyError("No se pudieron registrar los atajos (revisa los permisos de accesibilidad)")
+            raise HotkeyError(
+                tr(
+                    "No se pudieron registrar los atajos (revisa los permisos de accesibilidad)",
+                    "The shortcuts could not be registered (check the accessibility permissions)",
+                )
+            )
 
     def _check(self) -> None:
         for index, (keys, on_press, on_release) in enumerate(self._bindings):

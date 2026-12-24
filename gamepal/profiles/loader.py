@@ -10,6 +10,7 @@ import yaml
 from pydantic import ValidationError
 
 from gamepal.profiles.model import GameProfile
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -37,28 +38,33 @@ class LoadedProfile:
         """Un fichero del perfil, sin dejar que salga de su carpeta."""
         path = (self.root / relative).resolve()
         if not path.is_relative_to(self.root.resolve()):
-            raise ProfileError(f"{what} sale de la carpeta del perfil")
+            raise ProfileError(tr(f"{what} sale de la carpeta del perfil", f"{what} leaves the profile folder"))
         return path
 
 
 def load_profile(folder: Path, bundled: bool = False) -> LoadedProfile:
     file = folder / PROFILE_FILE
     if not file.is_file():
-        raise ProfileError(f"No existe {file}")
+        raise ProfileError(tr(f"No existe {file}", f"{file} does not exist"))
     if file.stat().st_size > MAX_PROFILE_BYTES:
-        raise ProfileError(f"{file} es demasiado grande")
+        raise ProfileError(tr(f"{file} es demasiado grande", f"{file} is too large"))
     try:
         raw = yaml.safe_load(file.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise ProfileError(f"YAML no válido en {file}: {exc}") from exc
+        raise ProfileError(tr(f"YAML no válido en {file}: {exc}", f"Invalid YAML in {file}: {exc}")) from exc
     if not isinstance(raw, dict):
-        raise ProfileError(f"{file} debe contener un objeto")
+        raise ProfileError(tr(f"{file} debe contener un objeto", f"{file} must contain an object"))
     try:
         profile = GameProfile.model_validate(raw)
     except ValidationError as exc:
-        raise ProfileError(f"Perfil no válido en {file}:\n{exc}") from exc
+        raise ProfileError(tr(f"Perfil no válido en {file}:\n{exc}", f"Invalid profile in {file}:\n{exc}")) from exc
     if profile.id != folder.name:
-        raise ProfileError(f"El id '{profile.id}' debe coincidir con el nombre de la carpeta '{folder.name}'")
+        raise ProfileError(
+            tr(
+                f"El id '{profile.id}' debe coincidir con el nombre de la carpeta '{folder.name}'",
+                f"The id '{profile.id}' must match the folder name '{folder.name}'",
+            )
+        )
     return LoadedProfile(profile, folder, bundled)
 
 
@@ -88,5 +94,5 @@ class ProfileStore:
     def get(self, profile_id: str) -> LoadedProfile:
         profiles, _ = self.discover()
         if profile_id not in profiles:
-            raise ProfileError(f"No existe el perfil '{profile_id}'")
+            raise ProfileError(tr(f"No existe el perfil '{profile_id}'", f"The profile '{profile_id}' does not exist"))
         return profiles[profile_id]

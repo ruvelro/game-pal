@@ -27,6 +27,7 @@ from gamepal.config import CaptureConfig
 from gamepal.events import FrameCaptured, ScreenRead, StatusChanged, WindowSeen
 from gamepal.perception.ocr import OcrEngine
 from gamepal.perception.phash import dhash, distance
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,9 @@ class ScreenWatcher:
 
     def pause(self) -> None:
         self._running.clear()
-        self._bus.publish(StatusChanged(component="capture", state="paused", detail="Observación en pausa"))
+        self._bus.publish(
+            StatusChanged(component="capture", state="paused", detail=tr("Observación en pausa", "Watching paused"))
+        )
 
     def request_read(self) -> None:
         """Pide leer otra vez la pantalla en cuanto esté estable, aunque no haya cambiado."""
@@ -135,7 +138,7 @@ class ScreenWatcher:
                     raise
                 except Exception as exc:
                     log.exception("Error en el bucle de captura")
-                    self._status("error", f"Error de captura: {exc}")
+                    self._status("error", tr(f"Error de captura: {exc}", f"Capture error: {exc}"))
                     delay = 2.0
                 await asyncio.sleep(delay)
         finally:
@@ -146,11 +149,11 @@ class ScreenWatcher:
 
     async def _tick(self) -> float:
         if not self._target.defined:
-            self._status("waiting", "Elige la ventana del juego en la GUI")
+            self._status("waiting", tr("Elige la ventana del juego en la GUI", "Pick the game window in the GUI"))
             return 1.0
         window = await self._locate()
         if window is None:
-            self._status("waiting", "Buscando la ventana del juego…")
+            self._status("waiting", tr("Buscando la ventana del juego…", "Looking for the game window…"))
             return 1.0
 
         foreground = await asyncio.to_thread(self._backend.foreground_pid)
@@ -163,7 +166,7 @@ class ScreenWatcher:
                     left=window.left, top=window.top,
                 )
             )  # fmt: skip
-            self._status("waiting", "El juego no está en primer plano")
+            self._status("waiting", tr("El juego no está en primer plano", "The game is not in the foreground"))
             return BACKGROUND_POLL_S
 
         def grab() -> RGBImage | None:
@@ -213,7 +216,10 @@ class ScreenWatcher:
             FrameCaptured(frame_id=frame.id, width=frame.width, height=frame.height, distance=moved, changed=changed)
         )
         if not self.paused:  # si se pausó a media vuelta, el estado ya dice «en pausa»
-            self._status("running", f"Observando {window.title or window.process}")
+            self._status(
+                "running",
+                tr(f"Observando {window.title or window.process}", f"Watching {window.title or window.process}"),
+            )
         active = now - self._last_change < ACTIVE_HOLD_S
         return 1.0 / (self._config.active_fps if active else self._config.idle_fps)
 
@@ -228,5 +234,7 @@ class ScreenWatcher:
         if self._ocr_task is not asyncio.current_task():
             return  # el observador se paró mientras se leía
         elapsed = (time.perf_counter() - started) * 1000
-        self._bus.publish(StatusChanged(component="ocr", state="ready", detail=f"{len(lines)} líneas"))
+        self._bus.publish(
+            StatusChanged(component="ocr", state="ready", detail=tr(f"{len(lines)} líneas", f"{len(lines)} lines"))
+        )
         self._bus.publish(ScreenRead(frame_id=frame.id, backend=self._ocr.name, elapsed_ms=elapsed, lines=lines))

@@ -430,7 +430,7 @@ async def probe_local(url: str, api_key: str | None = None) -> tuple[str, ...]:
         await provider.aclose()
 
 
-_REPLY = re.compile(r"respondió (\d{3}): ?(.*)", re.DOTALL)
+_REPLY = re.compile(r"(?:respondió|answered) (\d{3}): ?(.*)", re.DOTALL)
 
 
 def server_reply(error: str) -> tuple[int, str] | None:

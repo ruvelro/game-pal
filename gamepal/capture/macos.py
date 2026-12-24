@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from gamepal.capture.base import CaptureUnavailableError, RGBImage, WindowInfo
+from gamepal.texts import tr
 
 _TIMEOUT_S = 5.0
 _CONTENT_TTL_S = 2.0
@@ -39,7 +40,9 @@ class MacCapture:
             import Quartz
             import ScreenCaptureKit
         except ImportError as exc:  # pragma: no cover - depende del sistema
-            raise CaptureUnavailableError("Falta pyobjc-framework-ScreenCaptureKit") from exc
+            raise CaptureUnavailableError(
+                tr("Falta pyobjc-framework-ScreenCaptureKit", "pyobjc-framework-ScreenCaptureKit is missing")
+            ) from exc
         # ScreenCaptureKit necesita una sesión de CoreGraphics inicializada.
         AppKit.NSApplication.sharedApplication()
         self._quartz: Any = _Quartz(Quartz)
@@ -50,8 +53,12 @@ class MacCapture:
         if not Quartz.CGPreflightScreenCaptureAccess():
             Quartz.CGRequestScreenCaptureAccess()
             raise CaptureUnavailableError(
-                "macOS necesita permiso de Grabación de pantalla para game-pal. "
-                "Actívalo en Ajustes del Sistema > Privacidad y seguridad y reinicia la app."
+                tr(
+                    "macOS necesita permiso de Grabación de pantalla para game-pal. "
+                    "Actívalo en Ajustes del Sistema > Privacidad y seguridad y reinicia la app.",
+                    "macOS needs the Screen Recording permission for game-pal. "
+                    "Turn it on in System Settings > Privacy & Security and restart the app.",
+                )
             )
 
     def _call(self, start: Any) -> tuple[Any, Any]:
@@ -64,7 +71,7 @@ class MacCapture:
 
         start(handler)
         if not done.wait(_TIMEOUT_S):
-            raise TimeoutError("ScreenCaptureKit no respondió a tiempo")
+            raise TimeoutError(tr("ScreenCaptureKit no respondió a tiempo", "ScreenCaptureKit did not answer in time"))
         return box.get("result"), box.get("error")
 
     def _shareable(self, refresh: bool = False) -> Any:
@@ -79,7 +86,9 @@ class MacCapture:
                     )
                 )
                 if error is not None or content is None:
-                    raise CaptureUnavailableError(f"No se pudo listar ventanas: {error}")
+                    raise CaptureUnavailableError(
+                        tr(f"No se pudo listar ventanas: {error}", f"The windows could not be listed: {error}")
+                    )
                 self._content, self._content_at = content, now
             return self._content
 

@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from gamepal.profiles.signals import Extract, SignalNode, safe_regex
+from gamepal.texts import tr
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
@@ -47,7 +48,12 @@ class GameInfo(_Model):
     def _no_paths(cls, values: list[str]) -> list[str]:
         for value in values:
             if "/" in value or "\\" in value or not value.strip():
-                raise ValueError(f"'{value}' debe ser solo el nombre del ejecutable")
+                raise ValueError(
+                    tr(
+                        f"'{value}' debe ser solo el nombre del ejecutable",
+                        f"'{value}' must be just the name of the executable",
+                    )
+                )
         return values
 
     @field_validator("languages_supported")
@@ -55,7 +61,7 @@ class GameInfo(_Model):
     def _langs(cls, values: list[str]) -> list[str]:
         for value in values:
             if not _LANG_RE.match(value):
-                raise ValueError(f"Código de idioma no válido: {value}")
+                raise ValueError(tr(f"Código de idioma no válido: {value}", f"Invalid language code: {value}"))
         return values
 
 
@@ -81,7 +87,12 @@ class Screen(_Model):
     @classmethod
     def _id(cls, value: str) -> str:
         if not re.match(r"^[a-z0-9_]{2,64}$", value):
-            raise ValueError("El id de pantalla solo admite minúsculas, dígitos y guion bajo")
+            raise ValueError(
+                tr(
+                    "El id de pantalla solo admite minúsculas, dígitos y guion bajo",
+                    "A screen id only allows lowercase letters, digits and underscores",
+                )
+            )
         return value
 
 
@@ -104,7 +115,9 @@ class GameTextSource(_Model):
     @classmethod
     def _relative(cls, value: str) -> str:
         if value.startswith(("/", "\\")) or ".." in value.replace("\\", "/").split("/") or ":" in value:
-            raise ValueError("La ruta debe ser relativa a la carpeta del juego")
+            raise ValueError(
+                tr("La ruta debe ser relativa a la carpeta del juego", "The path must be relative to the game folder")
+            )
         return value
 
 
@@ -177,7 +190,12 @@ class GameProfile(_Model):
     @classmethod
     def _id(cls, value: str) -> str:
         if not _ID_RE.match(value):
-            raise ValueError("El id del perfil solo admite minúsculas, dígitos y guiones")
+            raise ValueError(
+                tr(
+                    "El id del perfil solo admite minúsculas, dígitos y guiones",
+                    "The profile id only allows lowercase letters, digits and hyphens",
+                )
+            )
         return value
 
     @field_validator("screens")
@@ -186,7 +204,12 @@ class GameProfile(_Model):
         ids = [s.id for s in screens]
         duplicates = {i for i in ids if ids.count(i) > 1}
         if duplicates:
-            raise ValueError(f"Pantallas duplicadas: {', '.join(sorted(duplicates))}")
+            raise ValueError(
+                tr(
+                    f"Pantallas duplicadas: {', '.join(sorted(duplicates))}",
+                    f"Duplicate screens: {', '.join(sorted(duplicates))}",
+                )
+            )
         return screens
 
     @field_validator("vocabulary")
@@ -194,7 +217,12 @@ class GameProfile(_Model):
     def _relative_vocab(cls, vocabulary: VocabularyConfig) -> VocabularyConfig:
         for path in vocabulary.files:
             if path.startswith(("/", "\\")) or ".." in path.replace("\\", "/").split("/") or ":" in path:
-                raise ValueError(f"El vocabulario '{path}' debe ser una ruta relativa dentro del perfil")
+                raise ValueError(
+                    tr(
+                        f"El vocabulario '{path}' debe ser una ruta relativa dentro del perfil",
+                        f"The vocabulary '{path}' must be a relative path inside the profile",
+                    )
+                )
         return vocabulary
 
     @field_validator("prompts")
@@ -202,5 +230,10 @@ class GameProfile(_Model):
     def _relative_prompts(cls, prompts: dict[str, str]) -> dict[str, str]:
         for role, path in prompts.items():
             if path.startswith(("/", "\\")) or ".." in path.replace("\\", "/").split("/") or ":" in path:
-                raise ValueError(f"El prompt '{role}' debe ser una ruta relativa dentro del perfil")
+                raise ValueError(
+                    tr(
+                        f"El prompt '{role}' debe ser una ruta relativa dentro del perfil",
+                        f"The prompt '{role}' must be a relative path inside the profile",
+                    )
+                )
         return prompts

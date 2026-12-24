@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 
+from gamepal.texts import tr
+
 MB = 1024 * 1024
 # Por debajo de esto no se avisa: es leer un modelo ya descargado, no descargarlo.
 MIN_REPORT_BYTES = 2 * MB
@@ -31,8 +33,11 @@ def folder_size(folder: Path) -> int:
 def describe(name: str, received: int, expected_mb: float | None) -> str:
     done = received / MB
     if expected_mb:
-        return f"Descargando {name}: {done:.0f} de {expected_mb:.0f} MB"
-    return f"Descargando {name}: {done:.0f} MB"
+        return tr(
+            f"Descargando {name}: {done:.0f} de {expected_mb:.0f} MB",
+            f"Downloading {name}: {done:.0f} of {expected_mb:.0f} MB",
+        )
+    return tr(f"Descargando {name}: {done:.0f} MB", f"Downloading {name}: {done:.0f} MB")
 
 
 class FolderProgress:

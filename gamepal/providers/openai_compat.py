@@ -35,6 +35,7 @@ from gamepal.providers.base import (
     Usage,
 )
 from gamepal.security import validate_model_server, validate_remote_endpoint
+from gamepal.texts import tr
 
 MAX_RESPONSE_CHARS = 200_000
 OPENAI_URL = "https://api.openai.com/v1"
@@ -156,9 +157,15 @@ def _usage(data: Any) -> Usage:
     )
 
 
+def _answered(name: str, response: httpx.Response) -> str:
+    """El mensaje de un servidor que contestó con un error. Otros módulos leen de él el código y el detalle."""
+    detail = _error_detail(response)
+    return tr(f"{name} respondió {response.status_code}: {detail}", f"{name} answered {response.status_code}: {detail}")
+
+
 def _rejected(error: ProviderError) -> bool:
     """El servidor no acepta los parámetros para apagar el razonamiento (400 o 422 de validación)."""
-    return bool(re.search(r"respondió (400|422)", str(error)))
+    return bool(re.search(r"(?:respondió|answered) (400|422)", str(error)))
 
 
 class OpenAICompatibleProvider:
@@ -204,7 +211,9 @@ class OpenAICompatibleProvider:
     def _model(self, model: str | None) -> str:
         chosen = model or self.model
         if not chosen:
-            raise ProviderError(f"No hay modelo seleccionado para {self.name}")
+            raise ProviderError(
+                tr(f"No hay modelo seleccionado para {self.name}", f"No model selected for {self.name}")
+            )
         return chosen
 
     def _payload(
@@ -223,24 +232,33 @@ class OpenAICompatibleProvider:
         try:
             response = await self._client.post(path, json=payload)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"No se pudo contactar con {self.name}: {exc}") from exc
+            raise ProviderError(
+                tr(f"No se pudo contactar con {self.name}: {exc}", f"Could not reach {self.name}: {exc}")
+            ) from exc
         if response.status_code >= 400:
-            raise ProviderError(f"{self.name} respondió {response.status_code}: {_error_detail(response)}")
+            raise ProviderError(_answered(self.name, response))
         try:
             data = response.json()
         except ValueError as exc:
-            raise ProviderError(f"{self.name} no respondió con JSON: ¿es un servidor de modelos?") from exc
+            raise ProviderError(
+                tr(
+                    f"{self.name} no respondió con JSON: ¿es un servidor de modelos?",
+                    f"{self.name} did not reply with JSON: is it a model server?",
+                )
+            ) from exc
         if not isinstance(data, dict):
-            raise ProviderError(f"Respuesta inesperada de {self.name}")
+            raise ProviderError(tr(f"Respuesta inesperada de {self.name}", f"Unexpected reply from {self.name}"))
         return data
 
     async def capabilities(self) -> Capabilities:
         try:
             response = await self._client.get("/models")
         except httpx.HTTPError as exc:
-            raise ProviderError(f"No se pudo contactar con {self.name}: {exc}") from exc
+            raise ProviderError(
+                tr(f"No se pudo contactar con {self.name}: {exc}", f"Could not reach {self.name}: {exc}")
+            ) from exc
         if response.status_code >= 400:
-            raise ProviderError(f"{self.name} respondió {response.status_code}: {_error_detail(response)}")
+            raise ProviderError(_answered(self.name, response))
         data = response.json()
         items = data.get("data", []) if isinstance(data, dict) else []
         models = tuple(sorted(str(item["id"]) for item in items if isinstance(item, dict) and "id" in item))
@@ -334,7 +352,7 @@ class OpenAICompatibleProvider:
                 message = choice["message"]
                 raw = str(message.get("content") or "")
             except (KeyError, IndexError, TypeError, AttributeError) as exc:
-                raise ProviderError("La respuesta no contiene texto") from exc
+                raise ProviderError(tr("La respuesta no contiene texto", "The reply contains no text")) from exc
             text, thought = strip_think(raw)
             text = text.strip()
             thought = thought or any(message.get(f) for f in REASONING_FIELDS)
@@ -382,7 +400,12 @@ class OpenAICompatibleProvider:
             self._learn(traits, outcome, bool(extra))
             if not self._starved(outcome):
                 if outcome.finish == "length":
-                    raise AnswerCutShort(f"{self.name}: respuesta cortada al llegar al límite de {limit} tokens")
+                    raise AnswerCutShort(
+                        tr(
+                            f"{self.name}: respuesta cortada al llegar al límite de {limit} tokens",
+                            f"{self.name}: answer cut short on reaching the limit of {limit} tokens",
+                        )
+                    )
                 return
             if attempt == 2:
                 break
@@ -397,7 +420,7 @@ class OpenAICompatibleProvider:
             async with self._client.stream("POST", "/chat/completions", json=payload) as response:
                 if response.status_code >= 400:
                     await response.aread()
-                    error = ProviderError(f"{self.name} respondió {response.status_code}: {_error_detail(response)}")
+                    error = ProviderError(_answered(self.name, response))
                     if may_reject and _rejected(error):
                         outcome.rejected = True
                         return
@@ -427,10 +450,12 @@ class OpenAICompatibleProvider:
                     if text:
                         outcome.chars += len(text)
                         if outcome.chars > MAX_RESPONSE_CHARS:
-                            raise ProviderError("Respuesta demasiado larga")
+                            raise ProviderError(tr("Respuesta demasiado larga", "The reply is too long"))
                         yield text
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Se cortó la conexión con {self.name}: {exc}") from exc
+            raise ProviderError(
+                tr(f"Se cortó la conexión con {self.name}: {exc}", f"The connection to {self.name} was cut: {exc}")
+            ) from exc
         rest = tags.flush()
         if rest.strip():
             outcome.chars += len(rest)

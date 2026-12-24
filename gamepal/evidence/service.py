@@ -20,6 +20,7 @@ from gamepal.perception.text import normalize
 from gamepal.perception.vocabulary import Vocabulary, expand_path
 from gamepal.plugins import PluginError, SaveReader, SaveSnapshot, UntrustedPluginError, save_reader
 from gamepal.profiles import LoadedProfile
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -156,11 +157,17 @@ class EvidenceService:
             self.folder, self._stamp = folder, None
             self._publish()
         if folder is None:
-            self._status("waiting", "No encuentro la carpeta de guardados; elígela en la página Juego")
+            self._status(
+                "waiting",
+                tr(
+                    "No encuentro la carpeta de guardados; elígela en la página Juego",
+                    "I cannot find the save folder; pick it on the Game page",
+                ),
+            )
             return False
         path = await asyncio.to_thread(reader.find, folder)
         if path is None:
-            self._status("waiting", "Aún no hay guardados en la carpeta")
+            self._status("waiting", tr("Aún no hay guardados en la carpeta", "There are no saves in the folder yet"))
             return False
         stat = path.stat()
         stamp = (str(path), stat.st_mtime, stat.st_size)
@@ -175,13 +182,13 @@ class EvidenceService:
             self._failed = (stamp, self._failed[1] + 1) if self._failed[0] == stamp else (stamp, 1)
             if self._failed[1] >= UNREADABLE_RETRIES:
                 self._stamp = stamp
-                self.error = f"No se pudo leer el guardado: {exc}"
+                self.error = tr(f"No se pudo leer el guardado: {exc}", f"The save could not be read: {exc}")
             return False
         self._failed = (None, 0)
         self._stamp = stamp
         self.apply(snapshot)
         self.error = ""
-        place = "en partida" if snapshot.in_run else "en el hub"
+        place = tr("en partida", "in a run") if snapshot.in_run else tr("en el hub", "in the hub")
         self._status("ready", f"{path.name} · {place} · {time.strftime('%H:%M:%S')}")
         return True
 

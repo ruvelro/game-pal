@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from gamepal.texts import tr
+
 Band = Literal["top", "middle", "bottom", "left", "center", "right", "any"]
 
 
@@ -73,16 +75,20 @@ def safe_regex(value: str | None) -> str | None:
     if value is None:
         return None
     if len(value) > MAX_REGEX_LENGTH:
-        raise ValueError("La expresión regular es demasiado larga")
+        raise ValueError(tr("La expresión regular es demasiado larga", "The regular expression is too long"))
     try:
         re.compile(value)
         tree = re._parser.parse(value)  # type: ignore[attr-defined]
     except re.error as exc:
-        raise ValueError(f"Expresión regular no válida: {exc}") from exc
+        raise ValueError(tr(f"Expresión regular no válida: {exc}", f"Invalid regular expression: {exc}")) from exc
     if _nested_repeat(tree):
         raise ValueError(
-            "La expresión regular repite algo que ya se repite (como «(a+)+»): puede tardar muchísimo. "
-            "Quita la repetición de dentro o la de fuera."
+            tr(
+                "La expresión regular repite algo que ya se repite (como «(a+)+»): puede tardar muchísimo. "
+                "Quita la repetición de dentro o la de fuera.",
+                "The regular expression repeats something that already repeats (like “(a+)+”): it can take "
+                "forever. Remove the inner or the outer repetition.",
+            )
         )
     return value
 
@@ -105,7 +111,7 @@ class TextQuery(_Model):
     @model_validator(mode="after")
     def _needs_something(self) -> TextQuery:
         if self.pattern is None and self.vocabulary is None:
-            raise ValueError("Indica 'pattern', 'vocabulary' o ambos")
+            raise ValueError(tr("Indica 'pattern', 'vocabulary' o ambos", "Give 'pattern', 'vocabulary' or both"))
         return self
 
     @property
@@ -159,7 +165,12 @@ class SignalNode(_Model):
     @model_validator(mode="after")
     def _not_empty(self) -> SignalNode:
         if not any(getattr(self, name) is not None for name in type(self).model_fields):
-            raise ValueError("Un nodo de señales debe tener al menos una condición")
+            raise ValueError(
+                tr(
+                    "Un nodo de señales debe tener al menos una condición",
+                    "A signal node must have at least one condition",
+                )
+            )
         return self
 
 

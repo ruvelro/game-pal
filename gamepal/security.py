@@ -9,6 +9,8 @@ import secrets
 import socket
 from urllib.parse import urlsplit
 
+from gamepal.texts import tr
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
@@ -32,13 +34,25 @@ def validate_local_endpoint(url: str) -> str:
     """Un endpoint local debe ser http(s) en loopback, sin credenciales ni parámetros."""
     parts = urlsplit(url.strip())
     if parts.scheme not in {"http", "https"}:
-        raise UnsafeUrlError("El endpoint local debe empezar por http:// o https://")
+        raise UnsafeUrlError(
+            tr(
+                "El endpoint local debe empezar por http:// o https://",
+                "The local endpoint must start with http:// or https://",
+            )
+        )
     if parts.username or parts.password:
-        raise UnsafeUrlError("No incluyas credenciales en la URL")
+        raise UnsafeUrlError(tr("No incluyas credenciales en la URL", "Do not put credentials in the URL"))
     if parts.query or parts.fragment:
-        raise UnsafeUrlError("La URL no debe llevar parámetros ni fragmento")
+        raise UnsafeUrlError(
+            tr("La URL no debe llevar parámetros ni fragmento", "The URL must not carry parameters or a fragment")
+        )
     if not is_loopback_host(parts.hostname):
-        raise UnsafeUrlError("Un proveedor local solo puede apuntar a este equipo (127.0.0.1, ::1 o localhost)")
+        raise UnsafeUrlError(
+            tr(
+                "Un proveedor local solo puede apuntar a este equipo (127.0.0.1, ::1 o localhost)",
+                "A local provider can only point to this computer (127.0.0.1, ::1 or localhost)",
+            )
+        )
     return url.strip().rstrip("/")
 
 
@@ -78,17 +92,36 @@ def validate_model_server(url: str) -> str:
     """
     parts = urlsplit(url.strip())
     if parts.scheme not in {"http", "https"}:
-        raise UnsafeUrlError("La dirección del servidor debe empezar por http:// o https://")
+        raise UnsafeUrlError(
+            tr(
+                "La dirección del servidor debe empezar por http:// o https://",
+                "The server address must start with http:// or https://",
+            )
+        )
     if parts.username or parts.password:
-        raise UnsafeUrlError("No incluyas usuario ni contraseña en la dirección; usa el campo de la clave")
+        raise UnsafeUrlError(
+            tr(
+                "No incluyas usuario ni contraseña en la dirección; usa el campo de la clave",
+                "Do not put a user or password in the address; use the key field",
+            )
+        )
     if parts.query or parts.fragment:
-        raise UnsafeUrlError("La dirección no debe llevar parámetros ni fragmento")
+        raise UnsafeUrlError(
+            tr(
+                "La dirección no debe llevar parámetros ni fragmento",
+                "The address must not carry parameters or a fragment",
+            )
+        )
     if not parts.hostname:
-        raise UnsafeUrlError("Falta el nombre o la IP del servidor")
+        raise UnsafeUrlError(tr("Falta el nombre o la IP del servidor", "The server's name or IP is missing"))
     if parts.scheme == "http" and not is_private_host(parts.hostname):
         raise UnsafeUrlError(
-            "Un servidor fuera de tu red solo se admite por https://. Dentro de tu red vale http:// "
-            "con su IP (192.168.x.x, 10.x.x.x) o su nombre (.local)."
+            tr(
+                "Un servidor fuera de tu red solo se admite por https://. Dentro de tu red vale http:// "
+                "con su IP (192.168.x.x, 10.x.x.x) o su nombre (.local).",
+                "A server outside your network is only accepted over https://. Inside your network http:// "
+                "works with its IP (192.168.x.x, 10.x.x.x) or its name (.local).",
+            )
         )
     return url.strip().rstrip("/")
 
@@ -97,11 +130,21 @@ def validate_remote_endpoint(url: str) -> str:
     """Un endpoint remoto debe ir siempre por HTTPS."""
     parts = urlsplit(url.strip())
     if parts.scheme != "https":
-        raise UnsafeUrlError("Los proveedores remotos solo se admiten por https://")
+        raise UnsafeUrlError(
+            tr(
+                "Los proveedores remotos solo se admiten por https://",
+                "Remote providers are only accepted over https://",
+            )
+        )
     if parts.username or parts.password or parts.query or parts.fragment:
-        raise UnsafeUrlError("La URL no debe llevar credenciales, parámetros ni fragmento")
+        raise UnsafeUrlError(
+            tr(
+                "La URL no debe llevar credenciales, parámetros ni fragmento",
+                "The URL must not carry credentials, parameters or a fragment",
+            )
+        )
     if not parts.hostname:
-        raise UnsafeUrlError("Falta el nombre del servidor")
+        raise UnsafeUrlError(tr("Falta el nombre del servidor", "The server's name is missing"))
     return url.strip().rstrip("/")
 
 

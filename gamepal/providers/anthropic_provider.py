@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from gamepal.providers.base import AnswerCutShort, Capabilities, ChatResult, Message, ProviderError, Usage
+from gamepal.texts import tr
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_FAST_MODEL = "claude-haiku-5-5"
@@ -96,14 +97,24 @@ class AnthropicProvider:
         import anthropic
 
         if isinstance(exc, anthropic.AuthenticationError):
-            return ProviderError("Anthropic rechazó la clave de API")
+            return ProviderError(tr("Anthropic rechazó la clave de API", "Anthropic rejected the API key"))
         if isinstance(exc, anthropic.RateLimitError):
-            return ProviderError("Anthropic: límite de peticiones alcanzado; espera un momento")
+            return ProviderError(
+                tr(
+                    "Anthropic: límite de peticiones alcanzado; espera un momento",
+                    "Anthropic: request limit reached; wait a moment",
+                )
+            )
         if isinstance(exc, anthropic.APIStatusError):
-            return ProviderError(f"Anthropic respondió {exc.status_code}: {exc.message[:200]}")
+            return ProviderError(
+                tr(
+                    f"Anthropic respondió {exc.status_code}: {exc.message[:200]}",
+                    f"Anthropic answered {exc.status_code}: {exc.message[:200]}",
+                )
+            )
         if isinstance(exc, anthropic.APIConnectionError):
-            return ProviderError("No se pudo contactar con Anthropic")
-        return ProviderError(f"Error de Anthropic: {exc}")
+            return ProviderError(tr("No se pudo contactar con Anthropic", "Could not reach Anthropic"))
+        return ProviderError(tr(f"Error de Anthropic: {exc}", f"Anthropic error: {exc}"))
 
     @staticmethod
     def _usage(message: Any) -> Usage:
@@ -115,7 +126,9 @@ class AnthropicProvider:
     @staticmethod
     def _text(message: Any) -> str:
         if getattr(message, "stop_reason", None) == "refusal":
-            raise ProviderError("Claude ha declinado responder a esta petición")
+            raise ProviderError(
+                tr("Claude ha declinado responder a esta petición", "Claude declined to answer this request")
+            )
         return "".join(block.text for block in message.content if getattr(block, "type", None) == "text")
 
     async def capabilities(self) -> Capabilities:
@@ -180,9 +193,21 @@ class AnthropicProvider:
         if on_usage is not None:
             on_usage(self._usage(final))
         if getattr(final, "stop_reason", None) == "refusal":
-            raise ProviderError("Claude ha declinado responder a esta petición")
+            raise ProviderError(
+                tr("Claude ha declinado responder a esta petición", "Claude declined to answer this request")
+            )
         if getattr(final, "stop_reason", None) == "max_tokens":
-            raise AnswerCutShort("Anthropic: respuesta cortada al llegar al límite de tokens")
+            raise AnswerCutShort(
+                tr(
+                    "Anthropic: respuesta cortada al llegar al límite de tokens",
+                    "Anthropic: answer cut short on reaching the token limit",
+                )
+            )
 
     async def embed(self, texts: list[str], *, model: str | None = None) -> list[list[float]]:
-        raise ProviderError("Anthropic no ofrece embeddings; usa el modelo local o el servidor de modelos")
+        raise ProviderError(
+            tr(
+                "Anthropic no ofrece embeddings; usa el modelo local o el servidor de modelos",
+                "Anthropic offers no embeddings; use the local model or the model server",
+            )
+        )

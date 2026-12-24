@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
+from gamepal.texts import tr
+
 log = logging.getLogger(__name__)
 
 SERVICE = "game-pal"
@@ -41,8 +43,12 @@ class SecretStore:
             keyring.set_password(SERVICE, name, value)
         except Exception as exc:
             raise SecretStoreError(
-                "No hay almacén de credenciales disponible en este sistema. En Linux instala y abre "
-                "un llavero compatible con Secret Service (GNOME Keyring o KWallet)."
+                tr(
+                    "No hay almacén de credenciales disponible en este sistema. En Linux instala y abre "
+                    "un llavero compatible con Secret Service (GNOME Keyring o KWallet).",
+                    "No credential store is available on this system. On Linux install and open "
+                    "a keyring compatible with Secret Service (GNOME Keyring or KWallet).",
+                )
             ) from exc
 
     def delete(self, name: SecretName) -> None:

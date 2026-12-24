@@ -32,6 +32,7 @@ from gamepal.knowledge.fetch import Fetcher, FetchError, normalize_url
 from gamepal.knowledge.store import Hit, KnowledgeStore, Source, passage
 from gamepal.profiles import LoadedProfile
 from gamepal.providers import Provider
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ class KnowledgeService:
 
     def _need_store(self) -> KnowledgeStore:
         if self.store is None or self.profile is None:
-            raise KnowledgeError("No hay ningún perfil activo")
+            raise KnowledgeError(tr("No hay ningún perfil activo", "No profile is active"))
         return self.store
 
     def add_url(self, url: str, depth: int = 1, max_pages: int | None = None, include: list[str] | None = None,
@@ -136,7 +137,12 @@ class KnowledgeService:
         store = self._need_store()
         normalized = normalize_url(url)
         if not normalized.startswith(("http://", "https://")):
-            raise KnowledgeError("La dirección debe empezar por http:// o https://")
+            raise KnowledgeError(
+                tr(
+                    "La dirección debe empezar por http:// o https://",
+                    "The address must start with http:// or https://",
+                )
+            )
         options = {"depth": depth, "include": include or [], "exclude": exclude or [], "max_pages": max_pages}
         source = store.upsert_source("url", normalized, "user", options)
         self.enqueue(source.id)
@@ -147,9 +153,14 @@ class KnowledgeService:
         assert self.profile is not None
         name = _SAFE_NAME.sub("_", Path(filename).name).strip(". ") or "fichero"
         if Path(name).suffix.lower() not in FILE_TYPES:
-            raise KnowledgeError(f"Tipo de fichero no admitido. Usa: {', '.join(sorted(FILE_TYPES))}")
+            raise KnowledgeError(
+                tr(
+                    f"Tipo de fichero no admitido. Usa: {', '.join(sorted(FILE_TYPES))}",
+                    f"Unsupported file type. Use: {', '.join(sorted(FILE_TYPES))}",
+                )
+            )
         if len(data) > MAX_FILE_BYTES:
-            raise KnowledgeError("El fichero supera los 50 MB")
+            raise KnowledgeError(tr("El fichero supera los 50 MB", "The file is larger than 50 MB"))
         folder = self._root / "files" / self.profile.profile.id
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
@@ -162,9 +173,14 @@ class KnowledgeService:
         store = self._need_store()
         source = store.source(source_id)
         if source is None:
-            raise KnowledgeError("No existe esa fuente")
+            raise KnowledgeError(tr("No existe esa fuente", "That source does not exist"))
         if source.origin == "profile":
-            raise KnowledgeError("Las fuentes del perfil se cambian en su profile.yaml")
+            raise KnowledgeError(
+                tr(
+                    "Las fuentes del perfil se cambian en su profile.yaml",
+                    "The profile's sources are changed in its profile.yaml",
+                )
+            )
         if source.kind == "file" and self.profile is not None:
             (self._root / "files" / self.profile.profile.id / source.location.removeprefix("file:")).unlink(
                 missing_ok=True
@@ -217,9 +233,11 @@ class KnowledgeService:
     def _download_progress(self, received: int, fraction: float | None) -> None:
         """La primera búsqueda descarga el modelo de embeddings: se avisa para que no parezca colgado."""
         if fraction is not None and fraction >= 1:
-            event = StatusChanged(component="knowledge", state="ready", detail="Modelo de búsqueda listo")
+            event = StatusChanged(
+                component="knowledge", state="ready", detail=tr("Modelo de búsqueda listo", "Search model ready")
+            )
         else:
-            detail = describe("el modelo de búsqueda", received, E5_SIZE_MB)
+            detail = describe(tr("el modelo de búsqueda", "the search model"), received, E5_SIZE_MB)
             event = StatusChanged(component="knowledge", state="starting", detail=detail, progress=fraction)
         self._bus.publish(event)
 
@@ -304,7 +322,7 @@ class KnowledgeService:
         name = source.location.removeprefix("file:")
         path = self._root / "files" / self.profile.profile.id / name
         if not path.is_file():
-            raise KnowledgeError(f"Ya no existe el fichero {name}")
+            raise KnowledgeError(tr(f"Ya no existe el fichero {name}", f"The file {name} no longer exists"))
         data = path.read_bytes()
         stem = Path(name).stem
         suffix = path.suffix.lower()
@@ -315,7 +333,7 @@ class KnowledgeService:
         else:
             document = text_to_document(source.location, data.decode("utf-8", "replace"), stem)
         if document is None:
-            raise KnowledgeError("No se encontró texto útil en el fichero")
+            raise KnowledgeError(tr("No se encontró texto útil en el fichero", "No useful text was found in the file"))
         await self._save(source, document)
         return 1
 
@@ -390,7 +408,9 @@ class KnowledgeService:
         if pages and failures < pages:
             self.store.remove_documents(source.id, kept)
         if not kept:
-            raise KnowledgeError("No se encontró contenido útil en esa dirección")
+            raise KnowledgeError(
+                tr("No se encontró contenido útil en esa dirección", "No useful content was found at that address")
+            )
         return len(kept)
 
     @staticmethod

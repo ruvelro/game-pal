@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from gamepal.profiles.loader import ProfileError, load_profile
+from gamepal.texts import tr
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 
@@ -64,10 +65,15 @@ def create_profile(
     schema: Path | None = None,
 ) -> Path:  # fmt: skip
     if not ID_RE.match(profile_id):
-        raise ProfileError("El id solo admite minúsculas, dígitos y guiones (p. ej. «hollow-knight»)")
+        raise ProfileError(
+            tr(
+                "El id solo admite minúsculas, dígitos y guiones (p. ej. «hollow-knight»)",
+                "The id only allows lowercase letters, digits and hyphens (e.g. “hollow-knight”)",
+            )
+        )
     folder = root / profile_id
     if folder.exists():
-        raise ProfileError(f"Ya existe un perfil en {folder}")
+        raise ProfileError(tr(f"Ya existe un perfil en {folder}", f"A profile already exists in {folder}"))
     (folder / "prompts").mkdir(parents=True)
     try:
         (folder / "profile.yaml").write_text(

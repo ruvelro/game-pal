@@ -19,6 +19,7 @@ from gamepal.hardware import HardwareInfo, detect, propose_tier
 from gamepal.runtime.catalog import Catalog, ModelEntry, RuntimeVariant
 from gamepal.runtime.downloads import DownloadCancelled
 from gamepal.runtime.llama import EngineError, LlamaRuntime
+from gamepal.texts import tr
 
 log = logging.getLogger(__name__)
 
@@ -121,13 +122,13 @@ class EngineService:
 
     async def install(self, model_ids: list[str], runtime: bool = True) -> None:
         if self.busy:
-            raise EngineError("Ya hay una descarga en marcha")
+            raise EngineError(tr("Ya hay una descarga en marcha", "A download is already running"))
         entries = [m for i in dict.fromkeys(model_ids) if (m := self.catalog.model(i)) is not None]
         if len(entries) != len(set(model_ids)):
-            raise EngineError("Hay modelos que no están en el catálogo")
+            raise EngineError(tr("Hay modelos que no están en el catálogo", "Some models are not in the catalogue"))
         variant = await self.variant()
         if runtime and variant is None:
-            raise EngineError("No hay motor local para este sistema")
+            raise EngineError(tr("No hay motor local para este sistema", "There is no local engine for this system"))
         self.downloads = {}
         if runtime and variant is not None and self.runtime.server_binary(variant) is None:
             self._publish("runtime", label=f"llama.cpp {self.catalog.runtime.tag}", total=variant.size, state="queued")
@@ -142,7 +143,10 @@ class EngineService:
         if needed and free < needed * 1.05:
             self.downloads = {}
             raise EngineError(
-                f"No hay espacio suficiente: hacen falta {needed / 1e9:.1f} GB y quedan {free / 1e9:.1f} GB libres"
+                tr(
+                    f"No hay espacio suficiente: hacen falta {needed / 1e9:.1f} GB y quedan {free / 1e9:.1f} GB libres",
+                    f"Not enough space: {needed / 1e9:.1f} GB are needed and {free / 1e9:.1f} GB are free",
+                )
             )
         self._stop.clear()
         self._job = asyncio.create_task(self._run_job(variant, entries), name="engine-install")
@@ -198,9 +202,9 @@ class EngineService:
     async def remove(self, model_id: str) -> None:
         entry = self.catalog.model(model_id)
         if entry is None:
-            raise EngineError("Ese modelo no está en el catálogo")
+            raise EngineError(tr("Ese modelo no está en el catálogo", "That model is not in the catalogue"))
         if self.busy:
-            raise EngineError("Espera a que terminen las descargas")
+            raise EngineError(tr("Espera a que terminen las descargas", "Wait for the downloads to finish"))
         if model_id in self.runtime.status()["models"]:
             await self.runtime.stop()
             self._plan = None
@@ -232,7 +236,10 @@ class EngineService:
                 await self.runtime.stop()
             self._plan = None
             if self._config().provider.kind == "managed":
-                detail = "Instala el motor y un modelo en la página Modelos"
+                detail = tr(
+                    "Instala el motor y un modelo en la página Modelos",
+                    "Install the engine and a model on the Models page",
+                )
                 self._bus.publish(StatusChanged(component="runtime", state="waiting", detail=detail))
             else:
                 self._bus.publish(StatusChanged(component="runtime", state="idle"))
@@ -243,7 +250,13 @@ class EngineService:
             return
         variant = self.catalog.runtime.variant(plan.variant)
         models = [m for i in plan.models if (m := self.catalog.model(i)) is not None]
-        self._bus.publish(StatusChanged(component="runtime", state="starting", detail="Arrancando el motor local…"))
+        self._bus.publish(
+            StatusChanged(
+                component="runtime",
+                state="starting",
+                detail=tr("Arrancando el motor local…", "Starting the local engine…"),
+            )
+        )
         try:
             assert variant is not None
             await self.runtime.start(
@@ -251,7 +264,11 @@ class EngineService:
             )
             self._plan = plan
             self._bus.publish(
-                StatusChanged(component="runtime", state="running", detail=f"{len(models)} modelos disponibles")
+                StatusChanged(
+                    component="runtime",
+                    state="running",
+                    detail=tr(f"{len(models)} modelos disponibles", f"{len(models)} models available"),
+                )
             )
         except EngineError as exc:
             self._plan = None
