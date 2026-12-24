@@ -1,6 +1,7 @@
 """Overlay con Tk para Linux y como respaldo. Siempre encima y sin bordes.
 
-Limitaciones: Tk no puede hacer la ventana transparente a los clics ni excluirla de las capturas.
+Limitaciones: Tk no puede hacer la ventana transparente a los clics ni excluirla de las capturas (en X11 es la
+captura de game-pal la que la borra de lo que lee).
 Se coloca en una esquina para molestar lo menos posible.
 """
 
@@ -10,7 +11,7 @@ import queue
 from collections.abc import Callable
 from typing import Any
 
-from gamepal.overlay.model import ChatView, Rect, View
+from gamepal.overlay.model import OVERLAY_CLASS, ChatView, Rect, View
 
 PADDING = 14
 BACKGROUND = "#081a1e"
@@ -27,7 +28,8 @@ class TkOverlay:
         import tkinter as tk
 
         self._tk: Any = tk
-        self._root: Any = tk.Tk()
+        # La clase identifica estas ventanas ante la captura de X11, que las borra de lo que lee.
+        self._root: Any = tk.Tk(className=OVERLAY_CLASS)
         self._root.withdraw()
         self._root.overrideredirect(True)
         self._root.attributes("-topmost", True)
@@ -96,7 +98,9 @@ class TkOverlay:
     def _build_chat(self) -> None:
         tk = self._tk
         # Una ventana normal (no overrideredirect): sin ella, el gestor de ventanas no le da el teclado.
-        window = tk.Toplevel(self._root, bg=BACKGROUND, highlightbackground="#3f7a74", highlightthickness=1)
+        window = tk.Toplevel(
+            self._root, bg=BACKGROUND, highlightbackground="#3f7a74", highlightthickness=1, class_=OVERLAY_CLASS
+        )
         window.withdraw()
         window.title("game-pal")
         window.attributes("-topmost", True)

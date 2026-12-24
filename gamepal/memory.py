@@ -23,6 +23,7 @@ from gamepal.events import AnswerUpdate, QuestionAsked, StatusChanged
 from gamepal.perception.text import normalize
 from gamepal.privacy import said
 from gamepal.providers import Message, Provider, ProviderError
+from gamepal.storage import open_database
 
 log = logging.getLogger(__name__)
 
@@ -66,12 +67,13 @@ def lesson_from(text: str) -> str | None:
 
 class MemoryStore:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(SCHEMA)
+
+        def setup(db: sqlite3.Connection) -> None:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.executescript(SCHEMA)
+
+        self._db = open_database(path, setup)
 
     def close(self) -> None:
         with self._lock:

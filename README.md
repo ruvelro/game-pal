@@ -87,4 +87,4 @@ Las ideas, perfiles de juego y correcciones son bienvenidos. Abre un issue para 
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE), salvo las tablas de datos de `profiles/stardew-valley/reference/`, que derivan de [Stardew Valley Wiki](https://stardewvalleywiki.com) y llevan su licencia, [CC BY-NC-SA 3.0](profiles/stardew-valley/reference/LICENSE.md).

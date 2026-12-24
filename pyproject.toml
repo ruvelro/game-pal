@@ -4,7 +4,7 @@ version = "0.1.1"
 description = "Compañero de juego con IA: mira la pantalla, te escucha y te aconseja. Local, privado y para cualquier juego."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "profiles/stardew-valley/reference/LICENSE.md"]
 requires-python = ">=3.12,<3.14"
 authors = [{ name = "ruvelro" }]
 classifiers = [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import ipaddress
+import os
 import secrets
 import socket
 from urllib.parse import urlsplit
@@ -102,6 +103,38 @@ def validate_remote_endpoint(url: str) -> str:
     if not parts.hostname:
         raise UnsafeUrlError("Falta el nombre del servidor")
     return url.strip().rstrip("/")
+
+
+def loopback_peer_uid(client_port: int, server_port: int, tables: tuple[str, ...] | None = None) -> int | None:
+    """En Linux, el usuario dueño de la conexión local que llega desde `client_port`. None si no se sabe.
+
+    El núcleo lista los sockets TCP con su dueño en /proc/net/tcp y tcp6. La del cliente es la fila cuyo
+    puerto local es el suyo y cuyo puerto remoto es el del servidor.
+    """
+    for table in tables or ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table, encoding="ascii") as fh:
+                rows = fh.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            fields = row.split()
+            try:
+                local, remote, uid = fields[1], fields[2], int(fields[7])
+                ports = int(local.rsplit(":", 1)[1], 16), int(remote.rsplit(":", 1)[1], 16)
+            except (IndexError, ValueError):
+                continue
+            if ports == (client_port, server_port):
+                return uid
+    return None
+
+
+def other_local_user(client_port: int | None, server_port: int) -> bool:
+    """Si la petición local viene de otro usuario del equipo. Solo se puede saber en Linux."""
+    if client_port is None or not hasattr(os, "getuid"):
+        return False
+    uid = loopback_peer_uid(client_port, server_port)
+    return uid is not None and uid != os.getuid()
 
 
 def new_token() -> str:

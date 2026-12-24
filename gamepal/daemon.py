@@ -100,7 +100,7 @@ class Daemon:
         self._asked: set[Need] = set()
         self._backend_factory = backend_factory
         # Cómo se pregunta a un servidor local por sus modelos (los tests usan uno falso).
-        self.probe = probe or KeyedProbe(lambda: self.secrets.get("server"), lambda: self.config.provider.base_url)
+        self.probe = probe or KeyedProbe(self._server_key, lambda: self.config.provider.base_url)
         # Lo que game-pal ha decidido por su cuenta en esta sesión, para contárselo al jugador.
         self.notes: list[str] = []
         self._autodetect: asyncio.Task[None] | None = None
@@ -208,6 +208,22 @@ class Daemon:
         """El overlay se conecta a la misma API que la GUI."""
         self._gui = (port, token)
 
+    def _server_key(self) -> str | None:
+        """La clave del servidor de modelos, solo si es la del servidor configurado ahora."""
+        return self.secrets.get("server") if self.config.provider.key_applies() else None
+
+    async def bind_server_key(self, bound: bool = True) -> None:
+        """Apunta para qué servidor es la clave recién guardada (o la olvida al borrarla)."""
+        await self.change(
+            lambda config: config.model_copy(
+                update={
+                    "provider": config.provider.model_copy(
+                        update={"key_host": config.provider.server_host() if bound else ""}
+                    )
+                }
+            )
+        )
+
     def _toggle_proactive(self) -> bool:
         self.assistant.proactive_muted = not self.assistant.proactive_muted
         return self.assistant.proactive_muted
@@ -219,6 +235,12 @@ class Daemon:
         self._listener = asyncio.create_task(self._remember_reads())
         self._assistant_task = asyncio.create_task(self.assistant.run(), name="assistant")
         await self.apply(self.config, persist=False)
+        legacy: str | None = None
+        if not self.config.provider.key_host:
+            legacy = await asyncio.to_thread(self.secrets.get, "server")
+        if legacy:
+            # Una clave guardada por una versión anterior es del servidor que había configurado.
+            await self.bind_server_key()
         await self._autodetect_once()
         self._autodetect = asyncio.create_task(self._autodetect_loop(), name="autodetect")
         self.bus.publish(StatusChanged(component="daemon", state="running"))
@@ -322,7 +344,7 @@ class Daemon:
         if key == self._vision_checked:
             return None
         self._vision_checked = key
-        secret: str | None = await asyncio.to_thread(self.secrets.get, "server")
+        secret: str | None = await asyncio.to_thread(self._server_key)
         if not await model_sees(provider.base_url, provider.model, secret):
             return None
 

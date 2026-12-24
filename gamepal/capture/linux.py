@@ -8,12 +8,31 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from gamepal.capture.base import CaptureUnavailableError, RGBImage, WindowInfo
+from gamepal.overlay.model import OVERLAY_CLASS
+
+# En X11 no hay forma de excluir una ventana de la captura, así que las del overlay se buscan por su clase
+# y se borran de la imagen. Sin esto, game-pal leería sus propias respuestas.
+OVERLAY_RESCAN_S = 30.0
+OVERLAY_SEARCH_S = 3.0
+
+Box = tuple[int, int, int, int]
+
+
+def blank(image: RGBImage, left: int, top: int, boxes: list[Box]) -> None:
+    """Pone en negro las zonas de la imagen (capturada en left, top) que tapan esos rectángulos de pantalla."""
+    height, width = image.shape[:2]
+    for x, y, w, h in boxes:
+        x0, y0 = max(0, x - left), max(0, y - top)
+        x1, y1 = min(width, x - left + w), min(height, y - top + h)
+        if x1 > x0 and y1 > y0:
+            image[y0:y1, x0:x1] = 0
 
 
 class X11Capture:
@@ -40,6 +59,8 @@ class X11Capture:
         }
         self._lock = threading.Lock()
         self._local = threading.local()
+        self._overlay: list[Any] = []
+        self._overlay_at = 0.0
 
     def _mss(self) -> Any:
         instance = getattr(self._local, "mss", None)
@@ -102,15 +123,56 @@ class X11Capture:
                 return None
             return int(pid_value[0]) if pid_value is not None and len(pid_value) else None
 
+    def _find_overlay(self) -> list[Any]:
+        """Las ventanas del overlay: hijas de la raíz (o de un marco del gestor de ventanas) con su clase."""
+        found: list[Any] = []
+
+        def visit(window: Any, depth: int) -> None:
+            try:
+                names = window.get_wm_class() or ()
+                if any(str(name).lower() == OVERLAY_CLASS.lower() for name in names):
+                    found.append(window)
+                elif depth < 2:
+                    for child in window.query_tree().children:
+                        visit(child, depth + 1)
+            except Exception:  # noqa: S110 - la ventana pudo cerrarse durante la consulta
+                pass
+
+        visit(self._root, -1)
+        return found
+
+    def overlay_boxes(self) -> list[Box]:
+        """Dónde están en pantalla las ventanas visibles del overlay."""
+        with self._lock:
+            now = time.monotonic()
+            if now - self._overlay_at > (OVERLAY_RESCAN_S if self._overlay else OVERLAY_SEARCH_S):
+                self._overlay, self._overlay_at = self._find_overlay(), now
+            boxes: list[Box] = []
+            for window in list(self._overlay):
+                try:
+                    if window.get_attributes().map_state != self._x.IsViewable:
+                        continue
+                    geometry = window.get_geometry()
+                    origin = window.translate_coords(self._root, 0, 0)
+                except Exception:
+                    self._overlay.remove(window)  # se cerró: se volverá a buscar
+                    self._overlay_at = 0.0
+                    continue
+                boxes.append((-int(origin.x), -int(origin.y), int(geometry.width), int(geometry.height)))
+            return boxes
+
     def grab(self, window: WindowInfo) -> RGBImage | None:
         current = {w.id: w for w in self.list_windows()}.get(window.id)
         if current is None:
             return None
+        boxes = self.overlay_boxes()
         shot = self._mss().grab(
             {"left": current.left, "top": current.top, "width": current.width, "height": current.height}
         )
         bgra = np.frombuffer(shot.bgra, dtype=np.uint8).reshape(shot.height, shot.width, 4)
-        return np.ascontiguousarray(bgra[:, :, 2::-1])
+        image: RGBImage = np.ascontiguousarray(bgra[:, :, 2::-1])
+        blank(image, current.left, current.top, boxes)
+        return image
 
 
 def _process_name(pid: int) -> str:

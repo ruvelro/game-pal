@@ -28,6 +28,7 @@ from gamepal.profiles import LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import LocalOpenAIProvider, ProviderError
 from gamepal.security import is_loopback_host, validate_model_server
 from gamepal.system import can_open_settings
+from gamepal.texts import tr
 from gamepal.voice.audio import list_devices
 
 if TYPE_CHECKING:
@@ -44,10 +45,17 @@ KNOWN_SERVERS: tuple[tuple[str, str], ...] = (
 )
 CLOUD_NAMES = {"openai": "OpenAI", "anthropic": "Anthropic (Claude)", "openrouter": "OpenRouter"}
 STARTER_MODEL = "qwen3:4b"
-AUTO_PICK = (
-    "game-pal elegirá uno solo al arrancar (o en unos segundos, si ya está en marcha). "
-    "También puedes elegirlo tú en la página Modelos."
-)
+
+
+def auto_pick() -> str:
+    return tr(
+        "game-pal elegirá uno solo al arrancar (o en unos segundos, si ya está en marcha). "
+        "También puedes elegirlo tú en la página Modelos.",
+        "game-pal will pick one by itself on start-up (or in a few seconds, if it is already running). "
+        "You can also pick it yourself on the Models page.",
+    )
+
+
 PROBE_TIMEOUT_S = 3.0
 
 Probe = Callable[[str], Awaitable[tuple[str, ...]]]
@@ -101,9 +109,11 @@ def _wayland() -> bool:
 
 
 def _mac_privacy(pane: str) -> str:
-    return (
+    return tr(
         f"Abre Ajustes del Sistema › Privacidad y seguridad › {pane}, activa la app desde la que lanzas "
-        "game-pal (Terminal, iTerm, VS Code…) y vuelve a arrancar game-pal."
+        "game-pal (Terminal, iTerm, VS Code…) y vuelve a arrancar game-pal.",
+        f"Open System Settings › Privacy & Security › {pane}, turn on the app you launch game-pal from "
+        "(Terminal, iTerm, VS Code…) and start game-pal again.",
     )
 
 
@@ -111,23 +121,42 @@ def _mac_privacy(pane: str) -> str:
 
 
 def check_gui() -> Check:
-    title = "Interfaz"
+    title = tr("Interfaz", "Interface")
     built = (ui_build.STATIC_DIR / "index.html").is_file()
     source = ui_build.source_dir()
     if source is None:
         if built:
-            return Check(id="gui", title=title, state="ok", detail="Incluida")
-        return Check(id="gui", title=title, state="error", detail="Esta instalación no incluye la interfaz")
+            return Check(id="gui", title=title, state="ok", detail=tr("Incluida", "Included"))
+        return Check(
+            id="gui",
+            title=title,
+            state="error",
+            detail=tr("Esta instalación no incluye la interfaz", "This installation does not include the interface"),
+        )
     stale = ui_build.needs_build(source)
     if not stale:
-        return Check(id="gui", title=title, state="ok", detail="Compilada")
+        return Check(id="gui", title=title, state="ok", detail=tr("Compilada", "Built"))
     try:
         ui_build.find_node()
     except ui_build.UiBuildError as exc:
         if built:
-            return Check(id="gui", title=title, state="warn", required=False, detail="Desactualizada", fix=str(exc))
-        return Check(id="gui", title=title, state="error", detail="Sin compilar", fix=str(exc))
-    detail = "Se actualizará al arrancar" if built else "Se compilará sola al arrancar (la primera vez tarda un poco)"
+            return Check(
+                id="gui",
+                title=title,
+                state="warn",
+                required=False,
+                detail=tr("Desactualizada", "Out of date"),
+                fix=str(exc),
+            )
+        return Check(id="gui", title=title, state="error", detail=tr("Sin compilar", "Not built"), fix=str(exc))
+    detail = (
+        tr("Se actualizará al arrancar", "It will be updated on start-up")
+        if built
+        else tr(
+            "Se compilará sola al arrancar (la primera vez tarda un poco)",
+            "It will build itself on start-up (the first time takes a little while)",
+        )
+    )
     return Check(id="gui", title=title, state="ok", detail=detail)
 
 
@@ -139,39 +168,55 @@ def check_config(paths: AppPaths) -> tuple[Check, AppConfig]:
         first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         check = Check(
             id="config",
-            title="Configuración",
+            title=tr("Configuración", "Settings file"),
             state="error",
-            detail=f"{path} no es válida: {first}",
-            fix="Corrígela o bórrala: game-pal creará una nueva con los valores por defecto.",
+            detail=tr(f"{path} no es válida: {first}", f"{path} is not valid: {first}"),
+            fix=tr(
+                "Corrígela o bórrala: game-pal creará una nueva con los valores por defecto.",
+                "Fix it or delete it: game-pal will create a new one with the default values.",
+            ),
         )
         return check, AppConfig()
-    detail = str(path) if path.exists() else "Valores por defecto (aún no has cambiado nada)"
-    return Check(id="config", title="Configuración", state="ok", detail=detail), config
+    detail = (
+        str(path)
+        if path.exists()
+        else tr("Valores por defecto (aún no has cambiado nada)", "Default values (you have not changed anything yet)")
+    )
+    return Check(id="config", title=tr("Configuración", "Settings file"), state="ok", detail=detail), config
 
 
 def check_capture(backend: CaptureBackend | None, error: str | None, windows: list[WindowInfo] | None) -> Check:
-    title = "Captura de pantalla"
+    title = tr("Captura de pantalla", "Screen capture")
     if screen_capture_allowed() is False:
         return Check(
             id="capture",
             title=title,
             state="error",
-            detail="macOS no da permiso de Grabación de pantalla",
-            fix=_mac_privacy("Grabación de pantalla"),
+            detail=tr(
+                "macOS no da permiso de Grabación de pantalla", "macOS has not granted Screen Recording permission"
+            ),
+            fix=_mac_privacy(tr("Grabación de pantalla", "Screen Recording")),
             settings="screen-recording",
         )
     if backend is None or windows is None:
-        fix = "Vuelve a arrancar game-pal."
+        fix = tr("Vuelve a arrancar game-pal.", "Start game-pal again.")
         if _wayland():
-            fix = (
+            fix = tr(
                 "En Wayland, game-pal solo ve las ventanas de XWayland. "
-                "Usa una sesión X11 o lanza el juego con XWayland."
+                "Usa una sesión X11 o lanza el juego con XWayland.",
+                "On Wayland, game-pal only sees XWayland windows. Use an X11 session or launch the game with XWayland.",
             )
         elif sys.platform.startswith("linux"):
-            fix = "game-pal necesita un escritorio X11 (o XWayland) con DISPLAY definido."
-        return Check(id="capture", title=title, state="error", detail=error or "No disponible", fix=fix)
+            fix = tr(
+                "game-pal necesita un escritorio X11 (o XWayland) con DISPLAY definido.",
+                "game-pal needs an X11 desktop (or XWayland) with DISPLAY set.",
+            )
+        return Check(
+            id="capture", title=title, state="error", detail=error or tr("No disponible", "Not available"), fix=fix
+        )
     visible = [w for w in windows if w.width >= 200 and w.height >= 150]
-    return Check(id="capture", title=title, state="ok", detail=f"{backend.name}: ve {len(visible)} ventanas")
+    seen = tr(f"{backend.name}: ve {len(visible)} ventanas", f"{backend.name}: sees {len(visible)} windows")
+    return Check(id="capture", title=title, state="ok", detail=seen)
 
 
 def check_game(
@@ -181,14 +226,20 @@ def check_game(
     windows: list[WindowInfo] | None,
     foreground: int | None,
 ) -> Check:
-    title = "Juego"
+    title = tr("Juego", "Game")
     if profile is None:
         return Check(
             id="game",
             title=title,
             state="error",
-            detail=f"No se pudo cargar el perfil «{config.profile}»: {profile_error or 'no existe'}",
-            fix="Elige otro perfil en la página Juego o corrige el suyo (game-pal profiles te dice qué falla).",
+            detail=tr(
+                f"No se pudo cargar el perfil «{config.profile}»: {profile_error or 'no existe'}",
+                f"The profile “{config.profile}” could not be loaded: {profile_error or 'it does not exist'}",
+            ),
+            fix=tr(
+                "Elige otro perfil en la página Juego o corrige el suyo (game-pal profiles te dice qué falla).",
+                "Pick another profile on the Game page or fix this one (game-pal profiles tells you what is wrong).",
+            ),
         )
     name = profile.profile.name
     game = profile.profile.game
@@ -201,11 +252,19 @@ def check_game(
             title=title,
             state="warn",
             required=False,
-            detail=f"Perfil {name}: aún no sabe qué ventana mirar",
-            fix="Abre el juego y elige su ventana en la página Juego.",
+            detail=tr(
+                f"Perfil {name}: aún no sabe qué ventana mirar",
+                f"Profile {name}: it does not know which window to watch yet",
+            ),
+            fix=tr(
+                "Abre el juego y elige su ventana en la página Juego.",
+                "Open the game and pick its window on the Game page.",
+            ),
         )
     if windows is None:
-        return Check(id="game", title=title, state="off", required=False, detail=f"Perfil {name}")
+        return Check(
+            id="game", title=title, state="off", required=False, detail=tr(f"Perfil {name}", f"Profile {name}")
+        )
     window = match_window(windows, processes, wanted, foreground)
     if window is None and processes and _running(processes):
         return Check(
@@ -213,10 +272,12 @@ def check_game(
             title=title,
             state="warn",
             required=False,
-            detail=f"{name} está abierto, pero no a la vista",
-            fix=(
+            detail=tr(f"{name} está abierto, pero no a la vista", f"{name} is open, but not in view"),
+            fix=tr(
                 "Ponlo delante. Si está a pantalla completa, game-pal solo lo ve mientras su escritorio está en "
-                "primer plano; en ventana sin bordes lo ve siempre."
+                "primer plano; en ventana sin bordes lo ve siempre.",
+                "Bring it to the front. In full screen, game-pal only sees it while its desktop is in the "
+                "foreground; in a borderless window it always sees it.",
             ),
         )
     if window is None:
@@ -225,11 +286,17 @@ def check_game(
             title=title,
             state="warn",
             required=False,
-            detail=f"Perfil {name}: el juego no está abierto",
-            fix="Ábrelo en modo ventana o ventana sin bordes: la pantalla completa exclusiva no se puede capturar.",
+            detail=tr(f"Perfil {name}: el juego no está abierto", f"Profile {name}: the game is not open"),
+            fix=tr(
+                "Ábrelo en modo ventana o ventana sin bordes: la pantalla completa exclusiva no se puede capturar.",
+                "Open it in windowed or borderless mode: exclusive full screen cannot be captured.",
+            ),
         )
     label = window.title or window.process
-    return Check(id="game", title=title, state="ok", detail=f"{name}: «{label}» ({window.width}×{window.height})")
+    size = f"({window.width}×{window.height})"
+    return Check(
+        id="game", title=title, state="ok", detail=tr(f"{name}: «{label}» {size}", f"{name}: “{label}” {size}")
+    )
 
 
 def _running(processes: list[str]) -> bool:
@@ -249,16 +316,16 @@ def _running(processes: list[str]) -> bool:
 def ocr_problem(backend: OcrBackendName) -> str | None:
     """Sin cargar el motor: si su biblioteca está instalada en este sistema."""
     if backend == "rapidocr" and not rapidocr_available():
-        return "RapidOCR no está instalado en este sistema"
+        return tr("RapidOCR no está instalado en este sistema", "RapidOCR is not installed on this system")
     if backend == "apple-vision" and (sys.platform != "darwin" or importlib.util.find_spec("Vision") is None):
-        return "Apple Vision no está disponible"
+        return tr("Apple Vision no está disponible", "Apple Vision is not available")
     if backend == "windows-ocr" and sys.platform != "win32":
-        return "Windows OCR solo existe en Windows"
+        return tr("Windows OCR solo existe en Windows", "Windows OCR only exists on Windows")
     return None
 
 
 def check_ocr(config: AppConfig, ready: str | None, error: str | None) -> Check:
-    title = "Lectura de texto"
+    title = tr("Lectura de texto", "Text reading")
     backend = config.ocr.backend
     if backend == "none":
         return Check(
@@ -266,19 +333,30 @@ def check_ocr(config: AppConfig, ready: str | None, error: str | None) -> Check:
             title=title,
             state="warn",
             required=False,
-            detail="Desactivada: game-pal no leerá el texto del juego",
-            fix="Actívala en Ajustes para que entienda lo que pasa en pantalla.",
+            detail=tr(
+                "Desactivada: game-pal no leerá el texto del juego", "Off: game-pal will not read the game's text"
+            ),
+            fix=tr(
+                "Actívala en Ajustes para que entienda lo que pasa en pantalla.",
+                "Turn it on in Settings so it understands what is happening on screen.",
+            ),
         )
     if error:
-        fix = "Elige otro motor de lectura en Ajustes."
+        fix = tr("Elige otro motor de lectura en Ajustes.", "Pick another reading engine in Settings.")
         command = ""
         if backend == "apple-vision" and sys.platform == "darwin":
             fix, command = (
-                "Instala el extra de Apple Vision o elige otro motor en Ajustes.",
+                tr(
+                    "Instala el extra de Apple Vision o elige otro motor en Ajustes.",
+                    "Install the Apple Vision extra or pick another engine in Settings.",
+                ),
                 "uv sync --extra macos-vision",
             )
         elif backend == "rapidocr" and sys.platform == "win32":
-            fix = "En Windows ARM usa Windows OCR (Ajustes › Lectura)."
+            fix = tr(
+                "En Windows ARM usa Windows OCR (Ajustes › Lectura).",
+                "On Windows ARM use Windows OCR (Settings › Reading).",
+            )
         return Check(id="ocr", title=title, state="error", detail=error, fix=fix, command=command)
     return Check(id="ocr", title=title, state="ok", detail=ready or backend)
 
@@ -297,11 +375,11 @@ def same_server(a: str, b: str) -> bool:
 def server_name(url: str) -> str:
     host, port = _origin(url)
     if host != "127.0.0.1":
-        return f"el servidor de {host}" if host else "el servidor"
+        return tr(f"el servidor de {host}", f"the server at {host}") if host else tr("el servidor", "the server")
     for name, known in KNOWN_SERVERS:
         if urlsplit(known).port == port:
             return name
-    return "el servidor local"
+    return tr("el servidor local", "the local server")
 
 
 def _answers(key: str) -> Callable[[Any], bool]:
@@ -338,7 +416,9 @@ async def identify(url: str, transport: httpx.AsyncBaseTransport | None = None) 
             except (httpx.HTTPError, ValueError):
                 continue
     host, port = _origin(url)
-    return f"el servidor del puerto {port}" if host == "127.0.0.1" else server_name(url)
+    if host == "127.0.0.1":
+        return tr(f"el servidor del puerto {port}", f"the server on port {port}")
+    return server_name(url)
 
 
 async def probe_local(url: str, api_key: str | None = None) -> tuple[str, ...]:
@@ -410,7 +490,8 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
     from gamepal.providers.hub import model_for
 
     probe = probe or probe_local
-    title = "Modelo de IA"
+    title = tr("Modelo de IA", "AI model")
+    models_page = tr("Elígelo en la página Modelos.", "Pick it on the Models page.")
     route = config.routing.reasoning
     if route.provider != "local":
         cloud = CLOUD_NAMES[route.provider]
@@ -419,8 +500,14 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                 id="model",
                 title=title,
                 state="error",
-                detail=f"Las respuestas van a {cloud}, pero no hay clave guardada",
-                fix=f"Añade la clave de {cloud} en la página Modelos, o vuelve al modo local.",
+                detail=tr(
+                    f"Las respuestas van a {cloud}, pero no hay clave guardada",
+                    f"Answers go to {cloud}, but there is no saved key",
+                ),
+                fix=tr(
+                    f"Añade la clave de {cloud} en la página Modelos, o vuelve al modo local.",
+                    f"Add the {cloud} key on the Models page, or go back to local mode.",
+                ),
             )
         model = model_for(config, route.provider, "reasoning")
         if not model:
@@ -428,10 +515,10 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                 id="model",
                 title=title,
                 state="error",
-                detail=f"Falta elegir el modelo de {cloud}",
-                fix="Elígelo en la página Modelos.",
+                detail=tr(f"Falta elegir el modelo de {cloud}", f"The {cloud} model has not been picked"),
+                fix=models_page,
             )
-        return Check(id="model", title=title, state="ok", detail=f"{model} en {cloud}")
+        return Check(id="model", title=title, state="ok", detail=tr(f"{model} en {cloud}", f"{model} on {cloud}"))
 
     url = config.provider.base_url
     name = server_name(url)
@@ -447,9 +534,9 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                 id="model",
                 title=title,
                 state="error",
-                detail=f"{name} no responde en {url}",
-                fix=f"Hay otro servidor en marcha: {names}. "
-                + (AUTO_PICK if not config.provider.model else "Elígelo en la página Modelos."),
+                detail=tr(f"{name} no responde en {url}", f"{name} is not answering at {url}"),
+                fix=tr(f"Hay otro servidor en marcha: {names}. ", f"Another server is running: {names}. ")
+                + (auto_pick() if not config.provider.model else models_page),
             )
         reply = server_reply(str(exc))
         if reply is not None:
@@ -459,19 +546,25 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                     id="model",
                     title=title,
                     state="error",
-                    detail=f"{name} pide una clave ({message})",
-                    fix="Escribe la clave del servidor en la página Modelos, junto a su dirección.",
+                    detail=tr(f"{name} pide una clave ({message})", f"{name} asks for a key ({message})"),
+                    fix=tr(
+                        "Escribe la clave del servidor en la página Modelos, junto a su dirección.",
+                        "Type the server's key on the Models page, next to its address.",
+                    ),
                 )
             # Algo contesta en esa dirección, pero con un error: otro programa, o un servidor sin modelo listo.
             return Check(
                 id="model",
                 title=title,
                 state="error",
-                detail=f"{url} responde con un error: {message}",
-                fix=(
+                detail=tr(f"{url} responde con un error: {message}", f"{url} answers with an error: {message}"),
+                fix=tr(
                     "Si es tu servidor, comprueba que tiene un modelo cargado y, si usa los modelos de otro "
                     "equipo, que ese equipo está encendido y conectado. Si no, puede que otro programa ocupe "
-                    "ese puerto: elige otro servidor en la página Modelos y pruébalo con «Probar conexión»."
+                    "ese puerto: elige otro servidor en la página Modelos y pruébalo con «Probar conexión».",
+                    "If it is your server, check that it has a model loaded and, if it uses another computer's "
+                    "models, that that computer is on and connected. Otherwise another program may be using "
+                    "that port: pick another server on the Models page and try it with “Test connection”.",
                 ),
             )
         if not is_loopback_host(urlsplit(url).hostname):
@@ -480,11 +573,14 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                 id="model",
                 title=title,
                 state="error",
-                detail=f"No consigo conectar con {url}",
-                fix=(
+                detail=tr(f"No consigo conectar con {url}", f"I cannot connect to {url}"),
+                fix=tr(
                     "Comprueba que ese equipo está encendido y en la misma red, que el servidor acepta "
                     "conexiones de otros equipos (Ollama: OLLAMA_HOST=0.0.0.0; LM Studio: «Serve on Local "
-                    f"Network») y que su cortafuegos deja pasar el puerto {port}."
+                    f"Network») y que su cortafuegos deja pasar el puerto {port}.",
+                    "Check that that computer is on and on the same network, that the server accepts "
+                    "connections from other computers (Ollama: OLLAMA_HOST=0.0.0.0; LM Studio: “Serve on Local "
+                    f"Network”) and that its firewall lets port {port} through.",
                 ),
             )
         if name == "Ollama":
@@ -492,11 +588,14 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
                 id="model",
                 title=title,
                 state="error",
-                detail="No hay ningún servidor de modelos en marcha",
-                fix=(
+                detail=tr("No hay ningún servidor de modelos en marcha", "No model server is running"),
+                fix=tr(
                     "Instala Ollama (https://ollama.com), ábrelo y descarga un modelo con el comando de abajo. "
                     "También valen LM Studio, llama.cpp o MLX, o una clave de OpenAI, Claude u OpenRouter "
-                    "en la página Modelos."
+                    "en la página Modelos.",
+                    "Install Ollama (https://ollama.com), open it and download a model with the command below. "
+                    "LM Studio, llama.cpp or MLX also work, or an OpenAI, Claude or OpenRouter key on the "
+                    "Models page.",
                 ),
                 command=f"ollama pull {STARTER_MODEL}",
             )
@@ -504,8 +603,11 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
             id="model",
             title=title,
             state="error",
-            detail=f"{name} no responde en {url}",
-            fix="Arráncalo, o elige otro servidor en la página Modelos.",
+            detail=tr(f"{name} no responde en {url}", f"{name} is not answering at {url}"),
+            fix=tr(
+                "Arráncalo, o elige otro servidor en la página Modelos.",
+                "Start it, or pick another server on the Models page.",
+            ),
         )
 
     pull = name == "Ollama"
@@ -514,8 +616,10 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
             id="model",
             title=title,
             state="error",
-            detail=f"{name} funciona, pero no tiene ningún modelo",
-            fix="Descarga uno con el comando de abajo." if pull else f"Descarga un modelo desde {name}.",
+            detail=tr(f"{name} funciona, pero no tiene ningún modelo", f"{name} works, but it has no models"),
+            fix=tr("Descarga uno con el comando de abajo.", "Download one with the command below.")
+            if pull
+            else tr(f"Descarga un modelo desde {name}.", f"Download a model from {name}."),
             command=f"ollama pull {STARTER_MODEL}" if pull else "",
         )
     chosen = config.provider.model
@@ -525,46 +629,61 @@ async def check_models(config: AppConfig, has_key: Callable[[str], bool], probe:
             id="model",
             title=title,
             state="error",
-            detail=f"{name} tiene {len(models)} modelos, pero no has elegido ninguno",
-            fix=f"{AUTO_PICK} Modelos disponibles: {listed}.",
+            detail=tr(
+                f"{name} tiene {len(models)} modelos, pero no has elegido ninguno",
+                f"{name} has {len(models)} models, but you have not picked one",
+            ),
+            fix=tr(f"{auto_pick()} Modelos disponibles: {listed}.", f"{auto_pick()} Available models: {listed}."),
         )
     if chosen not in models:
         return Check(
             id="model",
             title=title,
             state="error",
-            detail=f"{name} no tiene el modelo «{chosen}»",
-            fix="Descárgalo con el comando de abajo o elige otro en la página Modelos."
+            detail=tr(f"{name} no tiene el modelo «{chosen}»", f"{name} does not have the model “{chosen}”"),
+            fix=tr(
+                "Descárgalo con el comando de abajo o elige otro en la página Modelos.",
+                "Download it with the command below or pick another one on the Models page.",
+            )
             if pull
-            else "Elige otro en la página Modelos.",
+            else tr("Elige otro en la página Modelos.", "Pick another one on the Models page."),
             command=f"ollama pull {chosen}" if pull else "",
         )
-    return Check(id="model", title=title, state="ok", detail=f"{chosen} en {name}")
+    return Check(id="model", title=title, state="ok", detail=tr(f"{chosen} en {name}", f"{chosen} on {name}"))
 
 
 def check_engine(config: AppConfig, runtime: LlamaRuntime, error: str | None = None) -> Check:
     """El motor llama.cpp que gestiona game-pal, con los modelos de su catálogo."""
-    title = "Modelo de IA"
-    fix = "Instálalo en la página Modelos o con el asistente (Avanzado › Abrir el asistente de configuración)."
+    title = tr("Modelo de IA", "AI model")
+    fix = tr(
+        "Instálalo en la página Modelos o con el asistente (Avanzado › Abrir el asistente de configuración).",
+        "Install it on the Models page or with the wizard (Advanced › Open the setup wizard).",
+    )
     installed = {m.id: m for m in runtime.installed_models()}
     if not installed:
-        return Check(
-            id="model", title=title, state="error", detail="El motor de game-pal no tiene ningún modelo", fix=fix
-        )
+        empty = tr("El motor de game-pal no tiene ningún modelo", "game-pal's engine has no models")
+        return Check(id="model", title=title, state="error", detail=empty, fix=fix)
     chosen = installed.get(config.provider.model)
     if chosen is None:
         entry = runtime.catalog.model(config.provider.model)
         name = entry.name if entry else config.provider.model or "—"
-        return Check(id="model", title=title, state="error", detail=f"El modelo «{name}» no está instalado", fix=fix)
+        missing = tr(f"El modelo «{name}» no está instalado", f"The model “{name}” is not installed")
+        return Check(id="model", title=title, state="error", detail=missing, fix=fix)
     if error:
         return Check(
             id="model",
             title=title,
             state="error",
-            detail=f"El motor de game-pal no arrancó: {error[:300]}",
-            fix="Vuelve a arrancar game-pal. Si sigue fallando, prueba un modelo más pequeño en la página Modelos.",
+            detail=tr(
+                f"El motor de game-pal no arrancó: {error[:300]}", f"game-pal's engine did not start: {error[:300]}"
+            ),
+            fix=tr(
+                "Vuelve a arrancar game-pal. Si sigue fallando, prueba un modelo más pequeño en la página Modelos.",
+                "Start game-pal again. If it keeps failing, try a smaller model on the Models page.",
+            ),
         )
-    return Check(id="model", title=title, state="ok", detail=f"{chosen.name} en el motor de game-pal")
+    running = tr(f"{chosen.name} en el motor de game-pal", f"{chosen.name} on game-pal's engine")
+    return Check(id="model", title=title, state="ok", detail=running)
 
 
 def _uses_engine(config: AppConfig) -> bool:
@@ -572,7 +691,7 @@ def _uses_engine(config: AppConfig) -> bool:
 
 
 def check_voice(config: AppConfig, devices: Callable[[], dict[str, list[str]]] | None = None) -> Check:
-    title = "Voz"
+    title = tr("Voz", "Voice")
     voice = config.voice
     if not voice.enabled and "voice" not in config.output.answers:
         return Check(
@@ -580,73 +699,94 @@ def check_voice(config: AppConfig, devices: Callable[[], dict[str, list[str]]] |
             title=title,
             state="off",
             required=False,
-            detail="Desactivada",
-            fix="Actívala en la página Voz si quieres hablarle o que te conteste en voz alta.",
+            detail=tr("Desactivada", "Off"),
+            fix=tr(
+                "Actívala en la página Voz si quieres hablarle o que te conteste en voz alta.",
+                "Turn it on on the Voice page if you want to talk to it or have it answer out loud.",
+            ),
         )
     try:
         found = (devices or list_devices)()
     except Exception as exc:
         fix = (
-            "Instala PortAudio (sudo apt install libportaudio2) y vuelve a arrancar."
+            tr(
+                "Instala PortAudio (sudo apt install libportaudio2) y vuelve a arrancar.",
+                "Install PortAudio (sudo apt install libportaudio2) and start again.",
+            )
             if sys.platform.startswith("linux")
-            else "Comprueba que el sistema tiene audio y vuelve a arrancar."
+            else tr(
+                "Comprueba que el sistema tiene audio y vuelve a arrancar.",
+                "Check that the system has audio and start again.",
+            )
         )
-        return Check(id="voice", title=title, state="error", required=False, detail=f"Sin audio: {exc}", fix=fix)
+        no_audio = tr(f"Sin audio: {exc}", f"No audio: {exc}")
+        return Check(id="voice", title=title, state="error", required=False, detail=no_audio, fix=fix)
     if voice.enabled and not found.get("inputs"):
         return Check(
             id="voice",
             title=title,
             state="error",
             required=False,
-            detail="No encuentro ningún micrófono",
-            fix="Conecta uno o elige otro en la página Voz.",
+            detail=tr("No encuentro ningún micrófono", "I cannot find any microphone"),
+            fix=tr("Conecta uno o elige otro en la página Voz.", "Plug one in or pick another on the Voice page."),
         )
     if voice.enabled and microphone_state() == "denied":
         where = (
-            _mac_privacy("Micrófono")
+            _mac_privacy(tr("Micrófono", "Microphone"))
             if sys.platform == "darwin"
-            else "Abre Configuración › Privacidad y seguridad › Micrófono y deja que las aplicaciones de escritorio "
-            "lo usen; luego vuelve a arrancar game-pal."
+            else tr(
+                "Abre Configuración › Privacidad y seguridad › Micrófono y deja que las aplicaciones de escritorio "
+                "lo usen; luego vuelve a arrancar game-pal.",
+                "Open Settings › Privacy & security › Microphone and let desktop apps use it; then start "
+                "game-pal again.",
+            )
         )
         return Check(
             id="voice",
             title=title,
             state="error",
             required=False,
-            detail="El sistema no deja usar el micrófono",
+            detail=tr("El sistema no deja usar el micrófono", "The system does not allow using the microphone"),
             fix=where,
             settings="microphone" if can_open_settings("microphone") else "",
         )
-    detail = f"Micrófono: {voice.input_device or 'el predeterminado'}" if voice.enabled else "Solo respuestas habladas"
-    fix = _mac_privacy("Micrófono") if voice.enabled and sys.platform == "darwin" else ""
+    detail = (
+        tr(
+            f"Micrófono: {voice.input_device or 'el predeterminado'}",
+            f"Microphone: {voice.input_device or 'the default one'}",
+        )
+        if voice.enabled
+        else tr("Solo respuestas habladas", "Spoken answers only")
+    )
+    fix = _mac_privacy(tr("Micrófono", "Microphone")) if voice.enabled and sys.platform == "darwin" else ""
     if fix:
-        fix = "Si no te oye: " + fix[0].lower() + fix[1:]
+        fix = tr("Si no te oye: ", "If it cannot hear you: ") + fix[0].lower() + fix[1:]
     pane = "microphone" if voice.enabled and can_open_settings("microphone") else ""
     return Check(id="voice", title=title, state="ok", required=False, detail=detail, fix=fix, settings=pane)
 
 
 def check_hotkeys(config: AppConfig) -> Check:
-    title = "Atajos de teclado"
+    title = tr("Atajos de teclado", "Keyboard shortcuts")
     ptt = config.voice.push_to_talk
     proactive = config.output.proactive
     keys = []
     if config.voice.enabled and ptt.enabled and ptt.key:
-        keys.append(f"{ptt.key} para hablar")
+        keys.append(tr(f"{ptt.key} para hablar", f"{ptt.key} to talk"))
     if proactive.enabled and proactive.mute_key:
-        keys.append(f"{proactive.mute_key} para silenciar avisos")
+        keys.append(tr(f"{proactive.mute_key} para silenciar avisos", f"{proactive.mute_key} to mute tips"))
     overlay = config.output.overlay
     if overlay.enabled and overlay.chat_key:
-        keys.append(f"{overlay.chat_key} para el chat")
+        keys.append(tr(f"{overlay.chat_key} para el chat", f"{overlay.chat_key} for the chat"))
     if not keys:
-        return Check(id="hotkeys", title=title, state="off", required=False, detail="Ninguno activo")
+        return Check(id="hotkeys", title=title, state="off", required=False, detail=tr("Ninguno activo", "None active"))
     if input_state() in ("denied", "undetermined"):
         return Check(
             id="hotkeys",
             title=title,
             state="warn",
             required=False,
-            detail="macOS no deja escuchar el teclado",
-            fix=_mac_privacy("Monitorización de entrada"),
+            detail=tr("macOS no deja escuchar el teclado", "macOS does not allow listening to the keyboard"),
+            fix=_mac_privacy(tr("Monitorización de entrada", "Input Monitoring")),
             settings="input-monitoring",
         )
     if _wayland():
@@ -655,8 +795,11 @@ def check_hotkeys(config: AppConfig) -> Check:
             title=title,
             state="warn",
             required=False,
-            detail="En Wayland los atajos globales no funcionan",
-            fix="Usa una sesión X11, o los botones de la GUI y la voz.",
+            detail=tr("En Wayland los atajos globales no funcionan", "Global shortcuts do not work on Wayland"),
+            fix=tr(
+                "Usa una sesión X11, o los botones de la GUI y la voz.",
+                "Use an X11 session, or the interface's buttons and voice.",
+            ),
         )
     return Check(id="hotkeys", title=title, state="ok", required=False, detail=" · ".join(keys))
 
@@ -710,7 +853,10 @@ async def doctor_checks(paths: AppPaths, *, probe: Probe | None = None) -> list[
     else:
         secrets = SecretStore()
         has_key = lambda name: bool(secrets.get(name))  # type: ignore[arg-type]  # noqa: E731
-        keyed = KeyedProbe(lambda: secrets.get("server"), lambda: config.provider.base_url)
+        keyed = KeyedProbe(
+            lambda: secrets.get("server") if config.provider.key_applies() else None,
+            lambda: config.provider.base_url,
+        )
         checks.append(await check_models(config, has_key, probe or keyed))
     checks.append(check_voice(config))
     checks.append(check_hotkeys(config))

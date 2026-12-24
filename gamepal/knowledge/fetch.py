@@ -60,16 +60,32 @@ def normalize_url(url: str) -> str:
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", parts.query, ""))
 
 
-def _public(host: str) -> bool:
+def _addresses(host: str) -> list[str]:
+    """Las direcciones de un host si todas son públicas; ninguna si alguna no lo es. IPv4 primero."""
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise FetchError(f"No se encuentra el servidor {host}") from exc
+    found: list[str] = []
     for info in infos:
-        address = ipaddress.ip_address(info[4][0])
+        address = ipaddress.ip_address(str(info[4][0]).split("%")[0])
         if not address.is_global:
-            return False
-    return bool(infos)
+            return []
+        if str(address) not in found:
+            found.append(str(address))
+    return sorted(found, key=lambda item: ":" in item)
+
+
+def _public(host: str) -> bool:
+    return bool(_addresses(host))
+
+
+def _pinned(url: str, address: str) -> str:
+    """La misma dirección con la IP en lugar del nombre: la conexión va a la IP que se ha comprobado."""
+    parts = urlsplit(url)
+    host = f"[{address}]" if ":" in address else address
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    return urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
 
 
 class Fetcher:
@@ -94,21 +110,33 @@ class Fetcher:
         self._is_public = resolver if callable(resolver) else _public
         # Con un proxy del sistema quien resuelve y conecta es el proxy: su dirección no dice nada del destino.
         self._check_peer = transport is None and not urllib.request.getproxies()
+        # Se conecta a la IP ya comprobada, no al nombre: si no, el nombre se resolvería otra vez al conectar y
+        # un DNS que cambie la respuesta (rebinding) llevaría la petición a este equipo o a la red de casa.
+        self._pin = self._check_peer and not callable(resolver)
 
     async def aclose(self) -> None:
         await self._client.aclose()
 
     async def _check_host(self, url: str) -> str:
+        return (await self._locate(url))[0]
+
+    async def _locate(self, url: str) -> tuple[str, str | None]:
+        """El host de una dirección admitida y, si se fija la conexión, la IP pública a la que conectar."""
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             raise FetchError(f"Solo se admiten direcciones http(s): {url}")
         if parts.username or parts.password:
             raise FetchError("La dirección no puede llevar credenciales")
         host = parts.hostname
-        public = await asyncio.to_thread(self._is_public, host)  # type: ignore[arg-type]
-        if not public:
-            raise FetchError(f"{host} no es una dirección pública; por seguridad no se descarga")
-        return host
+        refused = FetchError(f"{host} no es una dirección pública; por seguridad no se descarga")
+        if self._pin:
+            addresses = await asyncio.to_thread(_addresses, host)
+            if not addresses:
+                raise refused
+            return host, addresses[0]
+        if not await asyncio.to_thread(self._is_public, host):  # type: ignore[arg-type]
+            raise refused
+        return host, None
 
     def _check_connection(self, response: httpx.Response, url: str) -> None:
         """La dirección a la que se ha conectado de verdad también debe ser pública.
@@ -191,19 +219,25 @@ class Fetcher:
     ) -> Page:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
-            host = await self._check_host(current)
+            host, address = await self._locate(current)
             await self._polite(host)
+            target, sent, extensions = current, dict(headers or {}), {}
+            if address is not None:
+                # El nombre sigue yendo en Host y en el certificado (SNI): solo cambia adónde se conecta.
+                target = _pinned(current, address)
+                sent["Host"] = urlsplit(current).netloc
+                extensions = {"sni_hostname": host}
             try:
-                async with self._client.stream("GET", current, headers=headers) as response:
+                async with self._client.stream("GET", target, headers=sent, extensions=extensions) as response:
                     self._check_connection(response, current)
                     if response.status_code in (301, 302, 303, 307, 308):
                         location = response.headers.get("location")
                         if not location:
                             raise FetchError(f"Redirección sin destino en {current}")
-                        target = urljoin(current, location)
+                        following = urljoin(current, location)
                         # El robots.txt que vale es el del sitio al que se acaba llegando.
-                        moved = urlsplit(target)[:2] != urlsplit(current)[:2]
-                        current = target
+                        moved = urlsplit(following)[:2] != urlsplit(current)[:2]
+                        current = following
                         if robots and moved:
                             await self._check_host(current)
                         if robots and moved and not await self.allowed(current):
@@ -224,7 +258,7 @@ class Fetcher:
                         if len(body) > limit:
                             raise FetchError(f"{current} es demasiado grande")
                     return Page(
-                        str(response.url),
+                        current,
                         content_type,
                         bytes(body),
                         response.headers.get("etag"),

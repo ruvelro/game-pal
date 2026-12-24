@@ -1,6 +1,8 @@
 // Cliente de la API local del daemon. El token llega en el fragmento de la URL y nunca se envía al servidor
 // como parte de la dirección: se guarda en sessionStorage y se usa en la cabecera Authorization.
 
+import { uiLanguage } from "./i18n";
+
 const TOKEN_KEY = "gamepal.token";
 
 function readToken(): string | null {
@@ -72,13 +74,19 @@ export class ApiError extends Error {
   }
 }
 
+/** Cabeceras de toda petición: el token y el idioma de la interfaz, para que el servidor escriba en él sus textos. */
+function headers(json = false): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token ?? ""}`,
+    "Accept-Language": uiLanguage,
+    ...(json ? { "Content-Type": "application/json" } : {}),
+  };
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: {
-      Authorization: `Bearer ${token ?? ""}`,
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
+    headers: headers(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) throw await failure(response);
@@ -96,21 +104,21 @@ export const api = {
     void fetch(path, {
       method: "PATCH",
       keepalive: true,
-      headers: { Authorization: `Bearer ${token ?? ""}`, "Content-Type": "application/json" },
+      headers: headers(true),
       body: JSON.stringify(body),
     }).catch(() => undefined);
   },
   del: <T>(path: string) => request<T>("DELETE", path),
   /** Un fichero que no es JSON (o que no debe leerse como tal), comprobando antes que la petición fue bien. */
   download: async (path: string): Promise<Blob> => {
-    const response = await fetch(path, { headers: { Authorization: `Bearer ${token ?? ""}` } });
+    const response = await fetch(path, { headers: headers() });
     if (!response.ok) throw await failure(response);
     return response.blob();
   },
   upload: async <T>(path: string, files: File[]): Promise<T> => {
     const form = new FormData();
     files.forEach((file) => form.append("files", file));
-    const response = await fetch(path, { method: "POST", headers: { Authorization: `Bearer ${token ?? ""}` }, body: form });
+    const response = await fetch(path, { method: "POST", headers: headers(), body: form });
     if (!response.ok) throw await failure(response);
     return (await response.json()) as T;
   },
@@ -318,7 +326,12 @@ export interface AppConfig {
   game_dirs: Record<string, string>;
   save_dirs: Record<string, string>;
   trusted_plugins: Record<string, string>;
-  memory: { enabled: boolean; sessions_in_context: number };
+  memory: {
+    enabled: boolean;
+    sessions_in_context: number;
+    /** Escribir en el registro el texto de preguntas, respuestas y lo que oye el micrófono. */
+    log_conversations: boolean;
+  };
   game_language: string;
   output_language: string;
   capture: {
@@ -337,6 +350,8 @@ export interface AppConfig {
     vision_model: string;
     fast_model: string;
     timeout_seconds: number;
+    /** Servidor (nombre y puerto) para el que se guardó la clave: no se envía a ningún otro. */
+    key_host: string;
     /** Si el modelo que razona ve imágenes, game-pal lo usa también para mirar la pantalla. */
     auto_vision: boolean;
   };
@@ -358,6 +373,8 @@ export interface AppConfig {
     top_k: number;
     auto_refresh: boolean;
     rewrite_queries: boolean;
+    /** Buscar fichas al momento en la wiki del perfil: solo los perfiles incluidos, todos o ninguno. */
+    wiki_lookup: "bundled" | "all" | "off";
   };
   gui: { port: number; open_browser: boolean };
 }

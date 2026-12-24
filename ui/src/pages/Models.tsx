@@ -23,6 +23,15 @@ const MODES: Array<[Mode, Key, Key]> = [
 ];
 
 /** Qué modo sencillo corresponde al enrutado actual; null si es una combinación a medida. */
+/** Nombre y puerto de una dirección, como los guarda el servidor en `provider.key_host`. */
+function serverHost(url: string): string {
+  try {
+    return new URL(url.trim()).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
 function modeOf(routing: AppConfig["routing"]): Mode | null {
   const { reasoning, fast, vision } = routing;
   if (reasoning.provider === "local" && fast.provider === "local" && vision.provider === "local") return "local";
@@ -561,6 +570,9 @@ export function Models({ live }: { live: LiveState }) {
         {shownModels?.length === 0 && <p className="muted">{t("models.none")}</p>}
         {localError && <p className="error-text">{localError}</p>}
         <ServerKey configured={Boolean(keys.server)} value={serverKey} onChange={setServerKey} onSaved={loadProviders} />
+        {!keys.server && provider.key_host && provider.key_host !== serverHost(provider.base_url) && (
+          <p className="small muted">{t("models.server.key.other").replace("{host}", provider.key_host)}</p>
+        )}
         <ConnectionTest
           target="local"
           baseUrl={provider.base_url}

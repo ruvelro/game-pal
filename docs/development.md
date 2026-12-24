@@ -61,7 +61,7 @@ En macOS, la primera vez el sistema pedirá permisos para la app desde la que la
 
 En Linux, la voz necesita PortAudio (`libportaudio2`) y los atajos globales solo funcionan en X11.
 
-La primera vez que actives la voz se descargan los modelos: Silero VAD (2 MB), Whisper (75 MB a 1,5 GB según el modelo) y la voz de Piper del idioma (unos 60 MB). Quedan en la caché de game-pal.
+La primera vez que actives la voz se descargan los modelos: Silero VAD (2 MB), Whisper (75 MB a 1,5 GB según el modelo) y la voz de Piper del idioma (unos 60 MB). Quedan en la caché de game-pal. Todos se descargan de una revisión fija (`gamepal/voice/models.py`); para actualizarlos hay que cambiar ahí la revisión y, en las voces recomendadas, el hash.
 
 En Windows ARM64 no se instala RapidOCR (OpenCV no publica ruedas para esa arquitectura) y el OCR por defecto es **Windows OCR**, que viene con el sistema. Lee un solo idioma a la vez y necesita su paquete de idioma instalado (Configuración › Hora e idioma); si falta el del juego, usa los idiomas de tu cuenta. No da confianza por línea, así que el umbral de confianza no le afecta.
 
@@ -144,6 +144,8 @@ gamepal/
   overlay/               proceso del overlay: lógica común y ventana nativa por sistema
   evidence/              decodificadores LZ4 y LuaBins, registro de hechos por rangos y vigilancia del guardado
   plugins.py             carga de plugins de perfil y confianza por hash
+  storage.py             apertura de las bases SQLite; una dañada se aparta y se crea otra
+  texts.py               textos del servidor en español e inglés según la interfaz que los pide
   memory.py              memoria opcional entre sesiones
   knowledge/             descarga segura, extracción, troceado, embeddings, índice SQLite y búsqueda híbrida
   assistant.py           preguntas, enrutado rápido/razonado, conocimiento con citas y avisos proactivos
@@ -164,6 +166,8 @@ tests/
 
 - El servidor solo escucha en `127.0.0.1`, comprueba la cabecera `Host` y exige un token aleatorio por arranque. El token se comprueba antes de leer el cuerpo de la petición, que además tiene un tamaño máximo.
 - El token viaja en el fragmento de la URL, que el navegador nunca envía al servidor, y no se escribe en el registro. Al navegador no se le pasa el token sino un enlace de un solo uso (`/api/instance/open/…`, 60 s) que el servidor cambia por él: en Linux la dirección que recibe el navegador se ve en la lista de procesos.
+- La clave del servidor de modelos del jugador se guarda junto al servidor para el que es (`provider.key_host`) y no se envía a ningún otro.
+- En Linux el puerto local es de todos los usuarios del equipo: el enlace de entrada y `/api/instance/show` comprueban en `/proc/net/tcp` que la conexión es del mismo usuario.
 - El servidor de modelos del jugador puede estar en este equipo, en su red (http) o en internet (solo https), sin redirecciones; el tráfico a este equipo y a la red de casa nunca pasa por un proxy.
 - Los errores de validación de la API nunca devuelven el valor enviado (podría ser una clave).
 - El motor local escucha solo en 127.0.0.1 con una clave aleatoria por arranque, sin red ni interfaz web; sus ficheros se verifican por SHA-256 y muere con game-pal aunque este se cierre de golpe.
@@ -173,4 +177,4 @@ tests/
 - Las expresiones regulares de los perfiles se validan al cargarlos y no pueden anidar repeticiones (`(a+)+`).
 - Las fichas de la wiki se buscan al momento solo con los perfiles incluidos; con un perfil añadido por el jugador hay que permitirlo (`knowledge.wiki_lookup: all`), porque esa wiki recibe palabras de la pregunta y de la pantalla.
 - El registro guarda tiempos y tamaños, no el texto de las preguntas, las respuestas ni lo que oye el micrófono, salvo con `memory.log_conversations: true` o arrancando con `-v`.
-- Las fuentes de conocimiento solo se descargan de direcciones públicas, también tras redirecciones (se comprueba además la dirección a la que se conecta de verdad), respetando el `robots.txt` del sitio de destino; los ficheros subidos se guardan con un nombre saneado dentro de la carpeta del perfil.
+- Las fuentes de conocimiento solo se descargan de direcciones públicas, también tras redirecciones, y se conecta a la IP que se ha comprobado (con el nombre en `Host` y en el certificado), no al nombre otra vez, respetando el `robots.txt` del sitio de destino; los ficheros subidos se guardan con un nombre saneado dentro de la carpeta del perfil.

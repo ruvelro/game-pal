@@ -5,12 +5,15 @@ Se guarda en un SQLite local (las últimas 5000 peticiones) y nunca incluye el c
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from gamepal.storage import open_database
 
 MAX_ROWS = 5000
 
@@ -61,8 +64,13 @@ class RequestRecord:
     at: float = 0.0
 
 
+def _base_model(model: str) -> str:
+    """El id sin el proveedor delante ni la fecha detrás: anthropic/claude-haiku-5-5-20261001 → claude-haiku-5-5."""
+    return re.sub(r"(-\d{8}|-latest|@\d{8})$", "", model.rsplit("/", 1)[-1])
+
+
 def estimate_cost(model: str, input_tokens: int | None, output_tokens: int | None) -> float | None:
-    price = PRICES.get(model)
+    price = PRICES.get(_base_model(model))
     if price is None or input_tokens is None or output_tokens is None:
         return None
     return (input_tokens * price[0] + output_tokens * price[1]) / 1_000_000
@@ -70,11 +78,12 @@ def estimate_cost(model: str, input_tokens: int | None, output_tokens: int | Non
 
 class ActivityStore:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._db.row_factory = sqlite3.Row
-        self._db.executescript(SCHEMA)
+
+        def setup(db: sqlite3.Connection) -> None:
+            db.executescript(SCHEMA)
+
+        self._db = open_database(path, setup)
 
     def close(self) -> None:
         with self._lock:

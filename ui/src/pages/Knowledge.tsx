@@ -305,6 +305,16 @@ export function Knowledge({ live }: { live: LiveState }) {
               />
               {t("kn.autorefresh")} ({info?.refresh})
             </label>
+            <Field label={t("kn.wiki")} hint={t("kn.wiki.hint")}>
+              <select
+                value={knowledge.wiki_lookup}
+                onChange={(e) => update({ wiki_lookup: e.target.value as typeof knowledge.wiki_lookup })}
+              >
+                <option value="bundled">{t("kn.wiki.bundled")}</option>
+                <option value="all">{t("kn.wiki.all")}</option>
+                <option value="off">{t("kn.wiki.off")}</option>
+              </select>
+            </Field>
             <SaveStatus saving={saving} saved={saved} error={saveError} />
           </Card>
         )}

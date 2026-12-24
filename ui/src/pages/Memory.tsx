@@ -116,6 +116,17 @@ export function Memory() {
             <span className="field-hint block">{t("memory.enabled.hint")}</span>
           </span>
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={config.memory.log_conversations}
+            onChange={(e) => void save({ ...config, memory: { ...config.memory, log_conversations: e.target.checked } })}
+          />
+          <span>
+            {t("memory.log")}
+            <span className="field-hint block">{t("memory.log.hint")}</span>
+          </span>
+        </label>
         <div className="row wrap">
           <button onClick={() => void exportAll()}>{t("memory.export")}</button>
           <button onClick={() => void wipe()} className="danger">
