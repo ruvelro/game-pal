@@ -32,6 +32,7 @@ from gamepal.connection import ConnectionReport, Step, address_failed, check_con
 from gamepal.daemon import Daemon
 from gamepal.events import AnswerUpdate, ChatToggled, SpeechStopped
 from gamepal.explain import explain_error
+from gamepal.games import game_name, support_level
 from gamepal.keystore import CLOUDS, KEYS, SecretStoreError
 from gamepal.knowledge import KnowledgeError
 from gamepal.knowledge.service import MAX_FILE_BYTES as MAX_UPLOAD_BYTES
@@ -196,6 +197,15 @@ class SetupDoneRequest(BaseModel):
     done: bool = True
 
 
+class GameRequest(BaseModel):
+    """A qué se juega: un perfil, un juego ya conocido o una ventana abierta, con el nombre que le pone el jugador."""
+
+    profile: str | None = Field(default=None, max_length=64)
+    game: str | None = Field(default=None, max_length=64)
+    window: int | None = None
+    name: str = Field(default="", max_length=80)
+
+
 class ChatRequest(BaseModel):
     open: bool | None = None
 
@@ -302,6 +312,8 @@ def create_app(
             "version": __version__,
             "paused": c.watcher.paused if c.watcher else True,
             "profile": {"id": profile.id, "name": profile.name} if profile else None,
+            # A qué se juega, tenga perfil o no: nombre (vacío si no se sabe) y cuánto sabe game-pal de él (0-3).
+            "game": {"name": game_name(daemon.config, c.profile), "level": support_level(c.profile)},
             "capture_backend": c.backend.name if c.backend else None,
             "ocr_backend": c.ocr.name if c.ocr else None,
             "errors": c.errors,
@@ -431,6 +443,7 @@ def create_app(
                     "name": p.profile.name,
                     "description": p.profile.description,
                     "bundled": p.bundled,
+                    "level": support_level(p),
                     "screens": len(p.profile.screens),
                     "sources": len(p.profile.knowledge.sources),
                 }
@@ -438,6 +451,58 @@ def create_app(
             ],
             "errors": errors,
         }
+
+    @app.get("/api/games", dependencies=auth)
+    async def list_games() -> dict[str, Any]:
+        """A qué se juega, qué juegos sin perfil se conocen y cuáles están abiertos ahora."""
+        config, loaded = daemon.config, daemon.c.profile
+        opened = await daemon.open_games()
+        entry = config.active_game()
+        return {
+            "active": {
+                "key": config.data_key(),
+                "name": game_name(config, loaded),
+                "profile": loaded.profile.id if loaded else None,
+                "game": config.game if entry is not None else None,
+                "source": entry.source if entry is not None else None,
+                "level": support_level(loaded),
+            },
+            "known": [{"id": key, "name": game.name, "source": game.source} for key, game in config.games.items()],
+            "open": [
+                {
+                    "kind": game.kind,
+                    "name": game.name,
+                    "level": game.level,
+                    "profile": game.profile,
+                    "game": game.game,
+                    "window": game.window.id,
+                    "title": game.window.title,
+                    "process": game.window.process_stem,
+                    "active": (game.profile or game.game) == config.data_key(),
+                }
+                for game in opened
+            ],
+        }
+
+    @app.post("/api/games/select", dependencies=auth)
+    async def select_game(body: GameRequest) -> dict[str, Any]:
+        if sum(value is not None for value in (body.profile, body.game, body.window)) != 1:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                tr("Elige un perfil, un juego o una ventana", "Pick a profile, a game or a window"),
+            )
+        try:
+            key = await daemon.select_game(profile=body.profile, game=body.game, window=body.window, name=body.name)
+        except KeyError:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                tr("Ese juego o esa ventana ya no está: vuelve a mirar", "That game or window is gone: look again"),
+            ) from None
+        return {"key": key}
+
+    @app.delete("/api/games/{game_id}", dependencies=auth)
+    async def forget_game(game_id: str) -> dict[str, bool]:
+        return {"removed": await daemon.forget_game(game_id)}
 
     @app.get("/api/profile", dependencies=auth)
     async def profile_info() -> dict[str, Any]:

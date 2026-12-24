@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from gamepal import ui_build
 from gamepal.capture import CaptureBackend, CaptureUnavailableError, WindowInfo, create_backend, match_window
 from gamepal.config import AppConfig, OcrBackendName, load_config, rapidocr_available
+from gamepal.games import capture_target, game_name
 from gamepal.paths import AppPaths, bundled_profiles_dir
 from gamepal.permissions import State
 from gamepal.permissions import state as permission_state
@@ -241,11 +242,9 @@ def check_game(
                 "Pick another profile on the Game page or fix this one (game-pal profiles tells you what is wrong).",
             ),
         )
-    name = profile.profile.name
-    game = profile.profile.game
-    processes, wanted = list(game.process), game.window_title
-    if config.window_title:
-        processes, wanted = [], config.window_title
+    # Con un juego sin perfil, el nombre y la ventana son los del juego.
+    name = game_name(config, profile) or profile.profile.name
+    processes, wanted = capture_target(config, profile)
     if not processes and not wanted:
         return Check(
             id="game",
