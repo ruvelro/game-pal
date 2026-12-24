@@ -10,7 +10,7 @@ import os
 from gamepal.bus import EventBus
 from gamepal.events import StatusChanged
 from gamepal.paths import module_command
-from gamepal.texts import tr
+from gamepal.texts import language, tr
 
 log = logging.getLogger(__name__)
 
@@ -42,12 +42,16 @@ class OverlayProcess:
                 "GAMEPAL_TOKEN": self._token,
                 # Si game-pal se cierra de golpe, el overlay lo nota y se cierra también.
                 "GAMEPAL_PARENT_PID": str(os.getpid()),
+                # Lo que el overlay diga de sí mismo (por qué no arranca) sale en el idioma de la interfaz.
+                "GAMEPAL_LANGUAGE": language(),
             }
             self._process = await asyncio.create_subprocess_exec(
                 *module_command("gamepal.overlay"),
                 env=env, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )  # fmt: skip
-            self._bus.publish(StatusChanged(component="overlay", state="running", detail="Overlay activo"))
+            self._bus.publish(
+                StatusChanged(component="overlay", state="running", detail=tr("Overlay activo", "Overlay on"))
+            )
             # Solo interesa la última línea de lo que escribe: guardarlo todo crecía durante horas de sesión.
             last = b""
             assert self._process.stderr is not None
@@ -60,7 +64,7 @@ class OverlayProcess:
                     break
                 last = line.strip()[:500] or last
             code = await self._process.wait()
-            detail = last.decode(errors="replace") if last else f"código {code}"
+            detail = last.decode(errors="replace") if last else tr(f"código {code}", f"exit code {code}")
             if code in (2, 3):
                 self._bus.publish(StatusChanged(component="overlay", state="error", detail=detail))
                 return
@@ -90,4 +94,4 @@ class OverlayProcess:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
         self._task = None
-        self._bus.publish(StatusChanged(component="overlay", state="idle", detail="Overlay apagado"))
+        self._bus.publish(StatusChanged(component="overlay", state="idle", detail=tr("Overlay apagado", "Overlay off")))

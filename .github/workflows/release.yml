@@ -86,7 +86,9 @@ jobs:
   release:
     name: Borrador de versión
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Aunque falte un instalador: los runners de macOS a veces no llegan a entrar y el job se cancela sin
+    # ejecutarse. El borrador sale con lo que haya y, al relanzar el job que faltó, se completa.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,9 +103,21 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd release
+          ls SHA256SUMS-*.txt > /dev/null  # sin ningún instalador no hay nada que publicar
           cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
           rm SHA256SUMS-*.txt
           sha256sum -c SHA256SUMS.txt
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "game-pal $TAG" \
-            --notes "Instaladores de game-pal $TAG. Comprueba la descarga con SHA256SUMS.txt o con: gh attestation verify <fichero> --repo $GITHUB_REPOSITORY" \
-            ./*
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft > state.txt 2> /dev/null; then
+            # Ya hay versión de un intento anterior: solo se completa si sigue en borrador.
+            if [ "$(cat state.txt)" != "true" ]; then
+              echo "La versión $TAG ya está publicada; no se toca." >&2
+              exit 1
+            fi
+            rm state.txt
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber ./*
+          else
+            rm -f state.txt
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "game-pal $TAG" \
+              --notes "Instaladores de game-pal $TAG. Comprueba la descarga con SHA256SUMS.txt o con: gh attestation verify <fichero> --repo $GITHUB_REPOSITORY" \
+              ./*
+          fi

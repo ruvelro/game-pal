@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- Lo que el overlay dice de sí mismo (activo, apagado, por qué no arranca) sale también en inglés.
+- Si un instalador no llega a compilarse, el borrador de versión se crea con los demás y se completa al relanzar el que faltó.
+
 ## 0.1.2
 
 Arreglos de una auditoría completa del proyecto.
