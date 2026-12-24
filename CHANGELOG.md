@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.1.2
 
 Arreglos de una auditoría completa del proyecto.
 
