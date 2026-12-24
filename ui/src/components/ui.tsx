@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { State } from "../api";
 import { t } from "../i18n";
 
@@ -58,6 +58,29 @@ export function SaveStatus({ saving, saved, error }: { saving: boolean; saved: b
   }
   if (!saving && !saved) return null;
   return <div className="save-toast">{saving ? t("common.saving") : t("common.saved")}</div>;
+}
+
+/** Lo que se ve si la configuración no llega: el motivo, en vez de una página en blanco. */
+export function LoadError({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p className="error-text" role="alert">
+      {t("error.load")}: {error}
+    </p>
+  );
+}
+
+/** Flechas del teclado dentro de un `role="radiogroup"`: pasan a la opción vecina y la eligen. */
+export function radioKeys(event: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  const radios = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not(:disabled)'));
+  const index = radios.indexOf(document.activeElement as HTMLElement);
+  if (index < 0 || radios.length < 2) return;
+  event.preventDefault();
+  const next = radios[(index + step + radios.length) % radios.length];
+  next?.focus();
+  next?.click();
 }
 
 /** Ajustes que casi nadie necesita tocar, plegados por defecto. */

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type AppConfig } from "../api";
-import { Card, Field, PageHeader, SaveStatus } from "../components/ui";
+import { Card, Field, LoadError, PageHeader, SaveStatus } from "../components/ui";
 import { t } from "../i18n";
 import { useConfig } from "../store";
 
@@ -26,7 +26,7 @@ function Lifecycle({ onSetup }: { onSetup: () => void }) {
 
 export function Settings({ onSetup }: { onSetup: () => void }) {
   const { config, setConfig, error, saved, saving } = useConfig();
-  if (!config) return null;
+  if (!config) return <LoadError error={error} />;
   const capture = (patch: Partial<AppConfig["capture"]>) =>
     setConfig({ ...config, capture: { ...config.capture, ...patch } });
   const ocr = (patch: Partial<AppConfig["ocr"]>) => setConfig({ ...config, ocr: { ...config.ocr, ...patch } });

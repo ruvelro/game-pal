@@ -12,6 +12,9 @@ from gamepal.voice.tts import SentenceBuffer, Tts
 
 log = logging.getLogger(__name__)
 
+# Lo más que se espera a que el altavoz acabe una respuesta antes de darla por terminada.
+SPEAKER_WAIT_S = 180.0
+
 
 class SpeechOutput:
     def __init__(self, bus: EventBus, tts: Tts, speaker: Speaker | None) -> None:
@@ -91,7 +94,8 @@ class SpeechOutput:
             finally:
                 if self._queue.empty():
                     if self._speaker is not None:
-                        await asyncio.to_thread(self._speaker.wait_idle)
+                        # Con tope: un altavoz que no contesta no puede dejar a game-pal «hablando» para siempre.
+                        await asyncio.to_thread(self._speaker.wait_idle, SPEAKER_WAIT_S)
                     if self._queue.empty() and self._speaking:
                         self._speaking = False
                         self._bus.publish(SpeakingChanged(speaking=False))

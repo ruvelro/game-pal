@@ -19,6 +19,74 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+MAX_REGEX_LENGTH = 300
+# Una repetición con este máximo o más cuenta como «sin límite» al buscar repeticiones anidadas.
+_UNBOUNDED = 32
+
+
+def _repeats(items: object) -> bool:
+    """Si el trozo de expresión contiene alguna repetición sin límite."""
+    for op, argument in items:  # type: ignore[attr-defined]
+        name = str(op)
+        if name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            _, most, body = argument
+            if int(most) >= _UNBOUNDED or _repeats(body):
+                return True
+        elif name in ("SUBPATTERN", "ATOMIC_GROUP"):
+            if _repeats(argument[-1]):
+                return True
+        elif name == "BRANCH":
+            if any(_repeats(branch) for branch in argument[1]):
+                return True
+        elif name in ("ASSERT", "ASSERT_NOT"):
+            if _repeats(argument[1]):
+                return True
+    return False
+
+
+def _nested_repeat(items: object) -> bool:
+    """Una repetición sin límite dentro de otra, como `(a+)+`: con ciertos textos tarda una eternidad."""
+    for op, argument in items:  # type: ignore[attr-defined]
+        name = str(op)
+        if name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            _, most, body = argument
+            if (int(most) >= _UNBOUNDED and _repeats(body)) or _nested_repeat(body):
+                return True
+        elif name in ("SUBPATTERN", "ATOMIC_GROUP"):
+            if _nested_repeat(argument[-1]):
+                return True
+        elif name == "BRANCH":
+            if any(_nested_repeat(branch) for branch in argument[1]):
+                return True
+        elif name in ("ASSERT", "ASSERT_NOT"):
+            if _nested_repeat(argument[1]):
+                return True
+    return False
+
+
+def safe_regex(value: str | None) -> str | None:
+    """Valida una expresión regular de un perfil: corta, correcta y sin repeticiones anidadas.
+
+    Un perfil lo puede escribir cualquiera, y una expresión como `(a+)+$` deja colgado el programa
+    entero con una línea de texto larga (el motor de Python no suelta el control mientras busca).
+    """
+    if value is None:
+        return None
+    if len(value) > MAX_REGEX_LENGTH:
+        raise ValueError("La expresión regular es demasiado larga")
+    try:
+        re.compile(value)
+        tree = re._parser.parse(value)  # type: ignore[attr-defined]
+    except re.error as exc:
+        raise ValueError(f"Expresión regular no válida: {exc}") from exc
+    if _nested_repeat(tree):
+        raise ValueError(
+            "La expresión regular repite algo que ya se repite (como «(a+)+»): puede tardar muchísimo. "
+            "Quita la repetición de dentro o la de fuera."
+        )
+    return value
+
+
 class TextQuery(_Model):
     """Qué texto buscar: una expresión regular, un conjunto del vocabulario, o ambos."""
 
@@ -32,15 +100,7 @@ class TextQuery(_Model):
     @field_validator("pattern")
     @classmethod
     def _valid_regex(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if len(value) > 300:
-            raise ValueError("La expresión regular es demasiado larga")
-        try:
-            re.compile(value)
-        except re.error as exc:
-            raise ValueError(f"Expresión regular no válida: {exc}") from exc
-        return value
+        return safe_regex(value)
 
     @model_validator(mode="after")
     def _needs_something(self) -> TextQuery:
@@ -115,6 +175,11 @@ class FieldRule(_Model):
     vocabulary: str | None = None
     pattern: str | None = None
     max_lines: int = Field(default=3, ge=1, le=12)
+
+    @field_validator("pattern")
+    @classmethod
+    def _valid_regex(cls, value: str | None) -> str | None:
+        return safe_regex(value)
 
 
 class ListRule(_Model):

@@ -25,6 +25,7 @@ from gamepal.events import AnswerUpdate, QuestionAsked, ScreenDetected, ScreenRe
 from gamepal.explain import EMPTY_ANSWER, explain_error
 from gamepal.knowledge.lookup import WikiPage, candidates
 from gamepal.knowledge.store import Hit
+from gamepal.privacy import said
 from gamepal.profiles import LoadedProfile
 from gamepal.providers import AnswerCutShort, ImagePart, Message, Provider, ProviderError
 from gamepal.reference import Reference, Today
@@ -424,7 +425,7 @@ class Assistant:
                 log.exception("La búsqueda de fichas falló")
             if pages:
                 titles = ", ".join(page.title for page in pages)
-                log.info("Fichas de la wiki en %.1f s: %s", time.perf_counter() - started, titles)
+                log.info("Fichas de la wiki en %.1f s: %s", time.perf_counter() - started, said(titles))
         return "\n\n".join(blocks), pages
 
     @staticmethod
@@ -506,7 +507,7 @@ class Assistant:
     async def _answer(self, question: QuestionAsked) -> None:
         # Al registro (solo en este equipo): lo preguntado, lo que tardó cada parte y lo respondido. Sin esto,
         # tras una prueba no hay forma de saber por qué una respuesta fue lenta o mala.
-        log.info("Pregunta (%s): %r", question.source, question.text)
+        log.info("Pregunta (%s): %r", question.source, said(question.text))
         started = time.perf_counter()
         provider, config = self._provider(), self._config()
         outputs = self._outputs(question)
@@ -564,7 +565,7 @@ class Assistant:
         )  # fmt: skip
         log.info(
             "Respuesta en %.1f s (datos %.1f s, %s, %d fuentes): %r",
-            time.perf_counter() - started, prepared, route, len(sources), answer,
+            time.perf_counter() - started, prepared, route, len(sources), said(answer),
         )  # fmt: skip
         if answer:
             self._history.append(Turn(question.text, answer))
@@ -643,7 +644,7 @@ class Assistant:
                 self._bus.publish(update(delta=clean[len(shown) :] if clean.startswith(shown) else "", text=clean))
                 shown = clean
         except asyncio.CancelledError:
-            log.info("Respuesta cortada a los %.1f s: %r", time.perf_counter() - started, plain_text(text))
+            log.info("Respuesta cortada a los %.1f s: %r", time.perf_counter() - started, said(plain_text(text)))
             self._bus.publish(update(text=plain_text(text), done=True, error="cancelada"))
             raise
         except AnswerCutShort as exc:
@@ -675,6 +676,10 @@ class Assistant:
     def _emit_error(self, answer_id: str, kind: Literal["question", "proactive"], title: str, outputs: list[Output],
                     error: str) -> None:  # fmt: skip
         self._bus.publish(AnswerUpdate(id=answer_id, kind=kind, title=title, outputs=outputs, done=True, error=error))
+
+    def forget(self) -> None:
+        """Olvida la conversación en curso (al cambiar de juego)."""
+        self._history.clear()
 
     async def aclose(self) -> None:
         self.cancel()

@@ -23,6 +23,9 @@ from gamepal.profiles import LoadedProfile
 
 log = logging.getLogger(__name__)
 
+# Lecturas fallidas seguidas del mismo fichero antes de darlo por dañado.
+UNREADABLE_RETRIES = 5
+
 POLL_S = 2.0
 LABEL_SETS = ("boons", "keepsakes", "weapons", "gods", "bosses", "knowledge")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -57,6 +60,8 @@ class EvidenceService:
         self.error: str = ""
         self.untrusted: UntrustedPluginError | None = None
         self._stamp: tuple[str, float, int] | None = None
+        # El último guardado que no se pudo leer y cuántas veces seguidas.
+        self._failed: tuple[tuple[str, float, int] | None, int] = (None, 0)
         self._tasks: list[asyncio.Task[None]] = []
 
     # Ciclo de vida -------------------------------------------------------------------------
@@ -164,9 +169,15 @@ class EvidenceService:
         try:
             snapshot = await asyncio.to_thread(reader.read, path)
         except (ValueError, OSError) as exc:
-            # Casi siempre es el juego escribiendo: se reintenta en la siguiente vuelta.
+            # Casi siempre es el juego escribiendo: se reintenta unas pocas veces. Si el mismo fichero sigue sin
+            # leerse (está dañado), se deja hasta que cambie en vez de releerlo cada 2 s para siempre.
             log.debug("Guardado no legible todavía: %s", exc)
+            self._failed = (stamp, self._failed[1] + 1) if self._failed[0] == stamp else (stamp, 1)
+            if self._failed[1] >= UNREADABLE_RETRIES:
+                self._stamp = stamp
+                self.error = f"No se pudo leer el guardado: {exc}"
             return False
+        self._failed = (None, 0)
         self._stamp = stamp
         self.apply(snapshot)
         self.error = ""

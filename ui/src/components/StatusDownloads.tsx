@@ -3,7 +3,8 @@ import type { LiveState } from "../store";
 /** Barra de las descargas que se anuncian como estado (modelos de voz, de búsqueda…), para que no parezca que se ha colgado. */
 export function StatusDownloads({ live }: { live: LiveState }) {
   const active = Object.values(live.statuses).filter(
-    (status) => status && status.state === "starting" && status.detail.startsWith("Descargando"),
+    // Una descarga trae su progreso; el texto solo se mira por los avisos antiguos que no lo traen.
+    (status) => status && status.state === "starting" && (status.progress != null || status.detail.startsWith("Descargando")),
   );
   if (active.length === 0) return null;
   return (

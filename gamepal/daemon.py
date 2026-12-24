@@ -6,12 +6,15 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 import numpy as np
 
+from gamepal import privacy
 from gamepal.activity import ActivityStore
 from gamepal.assistant import Assistant
 from gamepal.autodetect import choose_local_model, game_is_open, model_sees, next_profile
@@ -20,7 +23,7 @@ from gamepal.capture import CaptureBackend, CaptureUnavailableError, create_back
 from gamepal.capture.base import RGBImage
 from gamepal.checks import KeyedProbe, Probe, real_probe
 from gamepal.config import AppConfig, load_config, save_config
-from gamepal.events import AnswerUpdate, ScreenDetected, ScreenRead, StatusChanged, WindowSeen
+from gamepal.events import AnswerUpdate, ConfigChanged, ScreenDetected, ScreenRead, StatusChanged, WindowSeen
 from gamepal.evidence.service import EvidenceService
 from gamepal.hardware import HardwareInfo, detect
 from gamepal.keystore import SecretStore
@@ -39,7 +42,7 @@ from gamepal.permissions import Need, needed
 from gamepal.permissions import state as permission_state
 from gamepal.profiles import LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import ImagePart, Message, Provider, ProviderError, create_provider
-from gamepal.providers.hub import ProviderHub, model_for
+from gamepal.providers.hub import ProviderHub, model_for, stays_home
 from gamepal.reference import Reference, Today
 from gamepal.runtime.catalog import bundled_catalog
 from gamepal.runtime.service import EngineService
@@ -196,7 +199,7 @@ class Daemon:
         if not model_for(self.config, route.provider, "vision"):
             return False
         # Una captura de pantalla solo sale del equipo si el jugador lo ha permitido.
-        return route.provider == "local" or self.config.cloud.allow_images
+        return stays_home(self.config, route.provider) or self.config.cloud.allow_images
 
     def _state_context(self) -> str:
         return "\n\n".join(part for part in (self.evidence.ledger.prompt(), self.memory.context()) if part)
@@ -221,32 +224,44 @@ class Daemon:
         self.bus.publish(StatusChanged(component="daemon", state="running"))
 
     async def stop(self) -> None:
-        if self._autodetect is not None:
-            self._autodetect.cancel()
+        """Cierra todo en orden. Un paso que falla no impide los demás: el motor y los ficheros se cierran siempre."""
+        tasks = (self._autodetect, self._warming, self._assistant_task, self._listener)
+
+        async def cancel(task: asyncio.Task[None] | None) -> None:
+            if task is None:
+                return
+            task.cancel()
+            # Una tarea que ya había muerto por un error lo relanzaría aquí: se anota y se sigue cerrando.
             with contextlib.suppress(asyncio.CancelledError):
-                await self._autodetect
+                await task
+
+        async def step(name: str, action: Callable[[], Awaitable[object]]) -> None:
+            try:
+                await action()
+            except Exception:
+                log.exception("Fallo al cerrar %s", name)
+
+        await step("la detección automática", lambda: cancel(tasks[0]))
+        await step("el precalentamiento", lambda: cancel(tasks[1]))
         if self.overlay is not None:
-            await self.overlay.stop()
-        await self.voice.stop()
-        await self.knowledge.close()
+            await step("el overlay", self.overlay.stop)
+        await step("la voz", self.voice.stop)
+        await step("el conocimiento", self.knowledge.close)
         if self.wiki is not None:
-            await self.wiki.aclose()
-        await self.evidence.close()
-        await self.memory.close()
-        await self.assistant.aclose()
-        if self._assistant_task is not None:
-            self._assistant_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._assistant_task
-        await self._stop_interpreter()
-        await self._stop_watcher()
-        await self.hub.aclose()
-        await self.engine.stop()
-        self.activity.close()
-        if self._listener is not None:
-            self._listener.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._listener
+            await step("la wiki", self.wiki.aclose)
+        await step("la evidencia", self.evidence.close)
+        await step("la memoria", self.memory.close)
+        await step("el asistente", self.assistant.aclose)
+        await step("el asistente", lambda: cancel(tasks[2]))
+        await step("el intérprete", self._stop_interpreter)
+        await step("la captura", self._stop_watcher)
+        await step("los proveedores", self.hub.aclose)
+        await step("el motor", self.engine.stop)
+        try:
+            self.activity.close()
+        except Exception:
+            log.exception("Fallo al cerrar la actividad")
+        await step("el bus", lambda: cancel(tasks[3]))
 
     async def _remember_reads(self) -> None:
         async with self.bus.subscribe({"perception", "capture.window"}, maxsize=8) as sub:
@@ -310,8 +325,16 @@ class Daemon:
         secret: str | None = await asyncio.to_thread(self.secrets.get, "server")
         if not await model_sees(provider.base_url, provider.model, secret):
             return None
-        updated = provider.model_copy(update={"vision_model": provider.model})
-        await self.apply(self.config.model_copy(update={"provider": updated}))
+
+        def enable(config: AppConfig) -> AppConfig | None:
+            # Mientras se preguntaba al servidor, el jugador pudo cambiar de modelo o elegir uno de visión.
+            current = config.provider
+            if (current.kind, current.base_url, current.model) != (provider.kind, *key) or current.vision_model:
+                return None
+            return config.model_copy(update={"provider": current.model_copy(update={"vision_model": current.model})})
+
+        if not await self.change(enable):
+            return None
         return self._note(f"Visión activada: {provider.model} ve la pantalla al responder")
 
     async def _warm_up(self) -> None:
@@ -341,8 +364,15 @@ class Daemon:
         choice = await choose_local_model(self.config, total_memory_gb(), self.probe)
         if choice is None:
             return None
-        provider = self.config.provider.model_copy(update={"base_url": choice.url, "model": choice.model})
-        await self.apply(self.config.model_copy(update={"provider": provider}))
+
+        def choose(config: AppConfig) -> AppConfig | None:
+            if config.provider.model:
+                return None  # el jugador eligió uno mientras se buscaba
+            provider = config.provider.model_copy(update={"base_url": choice.url, "model": choice.model})
+            return config.model_copy(update={"provider": provider})
+
+        if not await self.change(choose):
+            return None
         return self._note(f"Modelo elegido automáticamente: {choice.model} en {choice.server}")
 
     async def autodetect_game(self) -> str | None:
@@ -358,7 +388,14 @@ class Daemon:
         target = next_profile(config, self.c.profile, profiles, windows, foreground)
         if target is None:
             return None
-        await self.apply(self.config.model_copy(update={"profile": target}))
+
+        def switch(current: AppConfig) -> AppConfig | None:
+            if not current.auto_detect_game or current.window_title or current.profile != config.profile:
+                return None  # el jugador eligió perfil o ventana mientras se miraban las ventanas
+            return current.model_copy(update={"profile": target})
+
+        if not await self.change(switch):
+            return None
         return self._note(f"Juego detectado: {profiles[target].profile.name}")
 
     async def autodetect(self) -> list[str]:
@@ -415,83 +452,123 @@ class Daemon:
         except Exception:
             log.warning("No se pudieron pedir los permisos del sistema", exc_info=True)
 
-    async def apply(self, config: AppConfig, persist: bool = True) -> None:
-        """Aplica una configuración nueva recreando solo lo necesario."""
-        async with self._lock:
-            previous = self.config
-            self.config = config
-            if persist:
-                save_config(config, self.paths.config_file)
-            # Antes de abrir la captura, el teclado o el micrófono: así cada permiso se pide una vez y a tiempo.
-            await self.ask_permissions()
-            first = self.c.backend is None and "capture" not in self.c.errors
+    async def apply(
+        self,
+        config: AppConfig,
+        persist: bool = True,
+        *,
+        origin: Literal["gui", "daemon"] = "daemon",
+        expect: AppConfig | None = None,
+    ) -> bool:
+        """Aplica una configuración nueva recreando solo lo necesario.
 
-            profile_changed = first or config.profile != previous.profile or self.c.profile is None
-            if profile_changed:
-                self._load_profile()
-                await self._load_reference()
-                await self.knowledge.open(self.c.profile)
-            vocabulary_changed = (
-                profile_changed
-                or config.game_dirs.get(config.profile) != previous.game_dirs.get(config.profile)
-                or config.game_language != previous.game_language
-            )
-            if vocabulary_changed:
-                await self._load_vocabulary()
-            if (
-                profile_changed
-                or config.save_dirs != previous.save_dirs
-                or config.trusted_plugins != previous.trusted_plugins
-            ):
-                await self.evidence.open(self.c.profile)
-            if profile_changed or config.memory.enabled != previous.memory.enabled:
-                await self.memory.open(self.c.profile.profile.id if self.c.profile else None)
-            ocr_changed = first or config.ocr != previous.ocr or config.game_language != previous.game_language
-            if ocr_changed:
-                await self._create_ocr()
-            if first or config.provider != previous.provider or config.runtime != previous.runtime:
-                await self.engine.sync()
-            provider_changed = (
-                first
-                or config.provider != previous.provider
-                or config.cloud != previous.cloud
-                or config.routing != previous.routing
-            )
-            if provider_changed:
-                await self._create_provider()
-            if first:
-                self._create_backend()
-            # La GUI guarda sola con cada cambio: la captura solo se reinicia si cambia algo que la afecta.
-            watcher_changed = (
-                ocr_changed
-                or profile_changed
-                or config.capture != previous.capture
-                or config.window_title != previous.window_title
-            )
-            if watcher_changed:
-                await self._restart_watcher()
-            if (
-                watcher_changed
-                or vocabulary_changed
-                or provider_changed
-                or config.output_language != previous.output_language
-            ):
-                await self._restart_interpreter()
-            voice_changed = (
-                config.voice != previous.voice
-                or config.output.answers != previous.output.answers
-                or config.output.proactive != previous.output.proactive
-                or config.output.overlay != previous.output.overlay
-                or config.output_language != previous.output_language
-            )
-            if not self._voice_started or voice_changed:
-                if self._permissions is not None:
-                    # «unknown»: el sistema no limita el teclado (Windows, Linux).
-                    self._input_ready = await asyncio.to_thread(permission_state, "input") in ("granted", "unknown")
-                await self.voice.stop()
-                await self.voice.start(config)
-                self._voice_started = True
-            await self._apply_overlay(previous, first)
+        Con `expect`, solo se aplica si la configuración sigue siendo esa: quien la calculó a partir de una
+        copia sabe así que otro cambio se le adelantó (devuelve False) y puede rehacerla sobre la actual.
+        """
+        async with self._lock:
+            if expect is not None and self.config is not expect:
+                return False
+            await self._apply(config, persist, origin)
+            return True
+
+    async def change(self, update: Callable[[AppConfig], AppConfig | None]) -> bool:
+        """Cambia la configuración a partir de la que hay en ese momento, sin pisar cambios hechos entretanto."""
+        async with self._lock:
+            config = update(self.config)
+            if config is None or config == self.config:
+                return False
+            await self._apply(config, True, "daemon")
+            return True
+
+    async def _apply(self, config: AppConfig, persist: bool, origin: Literal["gui", "daemon"]) -> None:
+        previous = self.config
+        self.config = config
+        privacy.log_content(config.memory.log_conversations or log.isEnabledFor(logging.DEBUG))
+        if persist:
+            save_config(config, self.paths.config_file)
+        # Antes de abrir la captura, el teclado o el micrófono: así cada permiso se pide una vez y a tiempo.
+        await self.ask_permissions()
+        first = self.c.backend is None and "capture" not in self.c.errors
+
+        profile_changed = first or config.profile != previous.profile or self.c.profile is None
+        if profile_changed:
+            if not first:
+                self.assistant.forget()  # la conversación era sobre el otro juego
+            self._load_profile()
+        if profile_changed or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup:
+            await self._load_reference()
+        if profile_changed:
+            await self.knowledge.open(self.c.profile)
+        vocabulary_changed = (
+            profile_changed
+            or config.game_dirs.get(config.profile) != previous.game_dirs.get(config.profile)
+            or config.game_language != previous.game_language
+        )
+        if vocabulary_changed:
+            await self._load_vocabulary()
+        if (
+            profile_changed
+            or config.save_dirs != previous.save_dirs
+            or config.trusted_plugins != previous.trusted_plugins
+        ):
+            await self.evidence.open(self.c.profile)
+        if profile_changed or config.memory.enabled != previous.memory.enabled:
+            await self.memory.open(self.c.profile.profile.id if self.c.profile else None)
+        ocr_changed = first or config.ocr != previous.ocr or config.game_language != previous.game_language
+        if ocr_changed:
+            await self._create_ocr()
+        if first or config.provider != previous.provider or config.runtime != previous.runtime:
+            await self.engine.sync()
+        provider_changed = (
+            first
+            or config.provider != previous.provider
+            or config.cloud != previous.cloud
+            or config.routing != previous.routing
+        )
+        if provider_changed:
+            await self._create_provider()
+        if first:
+            self._create_backend()
+        # La GUI guarda sola con cada cambio: la captura solo se reinicia si cambia algo que la afecta.
+        watcher_changed = (
+            ocr_changed
+            or profile_changed
+            or config.capture != previous.capture
+            or config.window_title != previous.window_title
+        )
+        if watcher_changed:
+            await self._restart_watcher()
+        if (
+            watcher_changed
+            or vocabulary_changed
+            or provider_changed
+            or config.output_language != previous.output_language
+        ):
+            await self._restart_interpreter()
+
+        # El volumen se aplica en caliente, y del overlay y de los avisos solo importan sus atajos: reiniciar la
+        # voz recarga los modelos y reabre el micrófono, y la GUI guarda sola mientras se arrastra un control.
+        def voice_view(c: AppConfig) -> tuple[object, ...]:
+            tts = c.voice.tts.model_copy(update={"volume": 0.0})
+            overlay, proactive = c.output.overlay, c.output.proactive
+            return (
+                c.voice.model_copy(update={"tts": tts}), c.output.answers, c.output_language,
+                overlay.enabled, overlay.chat_key, proactive.enabled, proactive.mute_key,
+            )  # fmt: skip
+
+        voice_changed = voice_view(config) != voice_view(previous)
+        if self.voice.speaker is not None:
+            self.voice.speaker.volume = config.voice.tts.volume
+        if not self._voice_started or voice_changed:
+            if self._permissions is not None:
+                # «unknown»: el sistema no limita el teclado (Windows, Linux).
+                self._input_ready = await asyncio.to_thread(permission_state, "input") in ("granted", "unknown")
+            await self.voice.stop()
+            await self.voice.start(config)
+            self._voice_started = True
+        await self._apply_overlay(previous, first)
+        if config != previous:
+            self.bus.publish(ConfigChanged(origin=origin))
 
     def _load_profile(self) -> None:
         try:
@@ -516,6 +593,16 @@ class Daemon:
         except (ProfileError, OSError, ValueError) as exc:
             log.warning("No se pudieron cargar los datos del perfil: %s", exc)
         wikis = [(wiki.language, str(wiki.api)) for wiki in loaded.profile.knowledge.lookup]
+        allowed = self.config.knowledge.wiki_lookup
+        if wikis and (allowed == "off" or (allowed == "bundled" and not loaded.bundled)):
+            # La wiki de un perfil de terceros recibiría lo que se pregunta y lo que hay en pantalla.
+            hosts = ", ".join(sorted({urlsplit(api).hostname or api for _, api in wikis}))
+            if allowed == "bundled":
+                self._note(
+                    f"No se buscan fichas en {hosts}: la wiki la declara un perfil que no viene con game-pal. "
+                    "Para permitirlo, pon knowledge.wiki_lookup en «all» en la configuración."
+                )
+            wikis = []
         if wikis:
             try:
                 self.wiki = WikiLookup(wikis)
@@ -686,6 +773,9 @@ class Daemon:
     async def _restart_watcher(self) -> None:
         was_paused = self.c.watcher.paused if self.c.watcher else False
         await self._stop_watcher()
+        # Lo leído en la ventana anterior ya no vale: sin esto, la pantalla del otro juego seguía en los prompts.
+        self.last_read = None
+        self.current_screen = None
         if self.c.backend is None or self.c.ocr is None:
             self.c.watcher = None
             return

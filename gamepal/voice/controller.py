@@ -23,6 +23,7 @@ from typing import Literal
 
 from gamepal.bus import EventBus
 from gamepal.events import QuestionAsked, SpeechStopped, VoiceState
+from gamepal.privacy import said
 from gamepal.voice.phrases import PhraseMatcher
 from gamepal.voice.stt import Stt
 from gamepal.voice.vad import Audio, Segmenter, Utterance, Vad
@@ -64,6 +65,7 @@ class VoiceController:
         hotwords: Callable[[], str] | None = None,
         is_speaking: Callable[[], bool] = lambda: False,
         cue: Callable[[bool], None] = lambda rising: None,
+        hush: Callable[[], None] = lambda: None,
     ) -> None:
         self._bus = bus
         self._frames = frames
@@ -79,6 +81,7 @@ class VoiceController:
         self._hotwords = hotwords or (lambda: "")
         self._is_speaking = is_speaking
         self._cue = cue
+        self._hush = hush
         self._armed_until = 0.0
         self._ptt = False
         self._work: asyncio.Queue[tuple[Utterance, str, int]] = asyncio.Queue(maxsize=4)
@@ -108,6 +111,8 @@ class VoiceController:
         self._ptt = True
         if self._is_speaking():
             self._bus.publish(SpeechStopped(reason="push_to_talk"))
+            # Se calla ya, antes del aviso: al atender SpeechStopped se vaciaría también el pitido.
+            self._hush()
         self._segmenter.force_start()
         self._cue(True)
         self._set("recording")
@@ -129,11 +134,12 @@ class VoiceController:
 
     # Bucle ---------------------------------------------------------------------------------
 
-    def _enqueue(self, utterance: Utterance, kind: str, segment: int) -> None:
+    def _enqueue(self, utterance: Utterance, kind: str, segment: int) -> bool:
         if self._work.full():
             log.warning("Se descarta una frase: la transcripción va con retraso")
-            return
+            return False
         self._work.put_nowait((utterance, kind, segment))
+        return True
 
     def _check_early(self) -> None:
         """Busca la frase clave en lo que se lleva dicho, sin esperar al silencio final."""
@@ -166,7 +172,10 @@ class VoiceController:
                 utterance = self._segmenter.feed(frame, probability)
                 if utterance is None:
                     self._check_early()
-                if self.state == "armed" and time.monotonic() > self._armed_until and not self._segmenter.active:
+                # El plazo solo corre en silencio: una pregunta que se empezó a tiempo se atiende aunque acabe
+                # después. Con una frase recién cerrada no se mira: es la pregunta que se estaba esperando.
+                expired = self.state == "armed" and time.monotonic() > self._armed_until
+                if expired and utterance is None and not self._segmenter.active:
                     # Si no se dijo nada tras una respuesta, se deja de escuchar sin pitido: no se pidió nada.
                     if not self._following:
                         self._cue(False)
@@ -186,8 +195,8 @@ class VoiceController:
                     # La frase clave ya se oyó al vuelo en esta misma frase: puede llevar la pregunta detrás.
                     self._enqueue(utterance, "wake_full", segment)
                 elif self.state == "armed":
-                    self._set("transcribing")
-                    self._enqueue(utterance, "question", segment)
+                    # Si no cabe en la cola no se queda «transcribiendo» para siempre: eso paraba la lectura.
+                    self._set("transcribing" if self._enqueue(utterance, "question", segment) else "idle")
                 elif self._is_speaking() and utterance.seconds <= WAKE_MAX_SECONDS:
                     self._enqueue(utterance, "interrupt", segment)
                 elif self._wake_enabled and utterance.seconds <= WAKE_MAX_SECONDS + 6:
@@ -223,7 +232,7 @@ class VoiceController:
     def _near_miss(self, text: str) -> None:
         """Lo que casi era la frase clave queda en el registro: sin ello no se sabe por qué no respondió."""
         if self._wake.near(text):
-            log.info("Casi frase clave (no se activa): %r", text)
+            log.info("Casi frase clave (no se activa): %r", said(text))
 
     def follow_up(self, seconds: float) -> None:
         """Tras una respuesta, escucha unos segundos sin frase clave para seguir la conversación."""
@@ -246,7 +255,7 @@ class VoiceController:
             started = time.perf_counter()
             text = await self._transcribe(utterance.audio, self._hotwords())
             self._set("idle")
-            log.info("Pregunta transcrita en %.1f s: %r", time.perf_counter() - started, text)
+            log.info("Pregunta transcrita en %.1f s: %r", time.perf_counter() - started, said(text))
             self._question(text, "push_to_talk" if kind == "push_to_talk" else "voice")
             return
         if kind == "wake_full":
@@ -279,7 +288,7 @@ class VoiceController:
         if kind == "early":
             if hit is not None and self._segmenter.segment == segment and self.state == "idle":
                 # Aún se está hablando: se avisa ya y el resto de la frase será la pregunta.
-                log.info("Frase clave detectada al vuelo: %r", text)
+                log.info("Frase clave detectada al vuelo: %r", said(text))
                 self._early_hit = segment
                 self._early_rest = bool(hit.rest.split())
                 self._arm()
@@ -288,16 +297,16 @@ class VoiceController:
                 self._near_miss(text)
             return
         if kind == "interrupt":
-            log.info("Oído mientras hablaba: %r", text)
+            log.info("Oído mientras hablaba: %r", said(text))
             short = utterance.seconds <= STOP_MAX_SECONDS
             stop = (self._stop.whole(text) if short else None) or self._stop.ends(text)
             if hit is not None or stop:
                 self._bus.publish(SpeechStopped(reason="voice"))
-                log.info("Respuesta interrumpida por voz: %r", text)
+                log.info("Respuesta interrumpida por voz: %r", said(text))
         if hit is None:
             self._near_miss(text)
             return
-        log.info("Frase clave detectada: %r", text)
+        log.info("Frase clave detectada: %r", said(text))
         if len(hit.rest.split()) >= 2 or utterance.seconds > WAKE_HEAD_SECONDS:
             # Frase clave y pregunta seguidas: se transcribe todo con el modelo bueno.
             await self._wake_and_question(utterance)
@@ -315,7 +324,7 @@ class VoiceController:
         rest = hit.rest if hit is not None else " ".join(full.split()[words:])
         if len(rest.split()) >= 2:
             self._set("idle")
-            log.info("Pregunta transcrita en %.1f s: %r", time.perf_counter() - started, rest)
+            log.info("Pregunta transcrita en %.1f s: %r", time.perf_counter() - started, said(rest))
             self._question(rest, "voice")
             return
         # Solo la frase clave: se espera la pregunta en la frase siguiente.
@@ -332,7 +341,7 @@ class VoiceController:
         if text.endswith(("...", "…")) and len(text.split()) < 8:
             # Whisper marca así lo que quedó a medias: se espera a que el jugador termine.
             self._partial = text.rstrip(".… ")
-            log.info("Pregunta a medias, se espera el resto: %r", self._partial)
+            log.info("Pregunta a medias, se espera el resto: %r", said(self._partial))
             self._arm(cue=False)
             return
         self._ask(text, source)
@@ -345,7 +354,7 @@ class VoiceController:
         if not words or (len(words) == 1 and "?" not in text and not self._following):
             self._following = False
             if text:
-                log.info("Se descarta, no parece una pregunta: %r", text)
+                log.info("Se descarta, no parece una pregunta: %r", said(text))
             self._cue(False)
             return
         follow_up, self._following = self._following, False

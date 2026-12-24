@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import secrets
+import socket
 from urllib.parse import urlsplit
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -56,8 +57,13 @@ def is_private_host(host: str | None) -> bool:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        # Un nombre sin puntos («mi-pc») solo se resuelve dentro de la red.
-        return "." not in host or host.endswith(PRIVATE_SUFFIXES)
+        try:
+            # Formas antiguas de escribir una IP («134744072», «0x8080808», «10.1») que el sistema sí entiende:
+            # cuentan como la dirección que son, no como un nombre de la red de casa.
+            address = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            # Un nombre sin puntos («mi-pc») solo se resuelve dentro de la red.
+            return "." not in host or host.endswith(PRIVATE_SUFFIXES)
     if address.is_multicast or address.is_unspecified:
         return False
     return address.is_private or address.is_link_local or (address.version == 4 and address in _SHARED)

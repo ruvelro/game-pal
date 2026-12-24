@@ -113,6 +113,13 @@ class StatusChanged(Event):
     progress: float | None = None
 
 
+class ConfigChanged(Event):
+    """La configuración aplicada ha cambiado. La GUI recarga la suya cuando el cambio no es suyo."""
+
+    topic: ClassVar[str] = "config"
+    origin: Literal["gui", "daemon"] = "daemon"
+
+
 class VoiceState(Event):
     """Qué está haciendo el micrófono, para la GUI y el overlay."""
 

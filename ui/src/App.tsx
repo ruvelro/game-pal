@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, token, type AppConfig } from "./api";
+import { api, isUnauthorized, onUnauthorized, token, type AppConfig } from "./api";
 import { StatusDownloads } from "./components/StatusDownloads";
 import { t, type Key } from "./i18n";
 import { Activity } from "./pages/Activity";
@@ -30,11 +30,14 @@ const MORE: Array<[Page, Key, string]> = [
 ];
 
 export function App() {
-  if (!token) {
+  // El token es de cada arranque de game-pal: una pestaña vieja recibe 401 y lo dice, en vez de quedarse en blanco.
+  const [expired, setExpired] = useState(isUnauthorized());
+  useEffect(() => onUnauthorized(() => setExpired(true)), []);
+  if (!token || expired) {
     return (
       <main className="center">
         <img src="./icon.png" alt="" width={64} height={64} />
-        <p>{t("error.notoken")}</p>
+        <p role="alert">{t(expired ? "error.expired" : "error.notoken")}</p>
       </main>
     );
   }

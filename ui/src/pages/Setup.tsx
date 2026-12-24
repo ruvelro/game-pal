@@ -3,6 +3,7 @@ import {
   api,
   formatBytes,
   isRemote,
+  validKey,
   type AppConfig,
   type Devices,
   type Hardware,
@@ -15,7 +16,7 @@ import { ConnectionTest, ServerKey } from "../components/ConnectionTest";
 import { Downloads as EngineDownloads, useEngine } from "../components/Engine";
 import { Preview } from "../components/Preview";
 import { StatusDownloads } from "../components/StatusDownloads";
-import { Field, formatKey } from "../components/ui";
+import { Field, LoadError, formatKey, radioKeys } from "../components/ui";
 import { LANGUAGES, t, type Key } from "../i18n";
 import { useConfig, type LiveState } from "../store";
 
@@ -309,10 +310,9 @@ function CloudModel({ config, setConfig }: { config: AppConfig; setConfig: SetCo
       routing: { reasoning: route, fast: route, vision: { provider: "local", fallback: "none" } },
     });
   };
-  useEffect(() => {
-    if (keys[cloud] && config.routing.reasoning.provider !== cloud) use(cloud);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloud, keys]);
+  // Mandar las preguntas a la nube es una decisión del jugador: guardar una clave, elegir un modelo o pulsar
+  // «Usar». Mirar esta pestaña no cambia nada.
+  const inUse = config.routing.reasoning.provider === cloud;
 
   const saveKey = async () => {
     setError(null);
@@ -320,6 +320,7 @@ function CloudModel({ config, setConfig }: { config: AppConfig; setConfig: SetCo
       await api.put(`/api/providers/${cloud}/key`, { key: key.trim() });
       setKey("");
       await loadKeys();
+      use(cloud);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -359,10 +360,11 @@ function CloudModel({ config, setConfig }: { config: AppConfig; setConfig: SetCo
                 onChange={(e) => setKey(e.target.value)}
                 placeholder="sk-…"
               />
-              <button onClick={() => void saveKey()} disabled={key.trim().length < 8}>
+              <button onClick={() => void saveKey()} disabled={!validKey(key)}>
                 {t("common.save")}
               </button>
             </div>
+            {key.trim().length >= 8 && !validKey(key) && <span className="error-text small">{t("models.key.invalid")}</span>}
           </Field>
         )}
       </div>
@@ -372,6 +374,13 @@ function CloudModel({ config, setConfig }: { config: AppConfig; setConfig: SetCo
         <a className="small" href={link} target="_blank" rel="noreferrer noopener">
           {t("models.key.get")}
         </a>
+      )}
+      {keys[cloud] && !inUse && (
+        <div>
+          <button className="primary" onClick={() => use(cloud)}>
+            {t("setup.model.cloud.use")}
+          </button>
+        </div>
       )}
       {error && <p className="error-text small">{error}</p>}
       {keys[cloud] && <ConnectionTest target={cloud} model={config.cloud[cloud].model} />}
@@ -402,9 +411,12 @@ function ManagedModel({
         setHardware(data);
         setTier((current) => current ?? data.tier);
       })
-      .catch(() => undefined);
+      // Si no se puede medir el equipo se propone un nivel modesto, en vez de quedarse detectando.
+      .catch(() => setTier((current) => current ?? 1));
   }, []);
-  if (!engine || tier === null) return <p className="muted">{t("setup.pc.detecting")}</p>;
+  if (!engine || tier === null) {
+    return error ? <p className="error-text small">{error}</p> : <p className="muted">{t("setup.pc.detecting")}</p>;
+  }
 
   const idsFor = (level: number) => {
     const preset = engine.tiers.find((p) => p.tier === level);
@@ -415,7 +427,9 @@ function ManagedModel({
     engine.models.filter((m) => idsFor(level).includes(m.id) && !m.installed).reduce((sum, m) => sum + m.size, 0) +
     (engine.installed ? 0 : engine.runtime_size);
   const missing = sizeOf(tier);
-  const applied = config.provider.kind === "managed" && config.hardware_tier === tier;
+  // «Listo» solo si de verdad responde este equipo: con el enrutado en la nube hay que volver a aplicar el nivel.
+  const applied =
+    config.provider.kind === "managed" && config.hardware_tier === tier && config.routing.reasoning.provider === "local";
   const gpu = hardware?.gpus.map((g) => (g.vram_gb ? `${g.name} (${g.vram_gb} GB)` : g.name)).join(", ");
 
   const install = async () => {
@@ -442,7 +456,7 @@ function ManagedModel({
           {hardware.cpu} · {hardware.ram_gb} GB · {gpu || t("setup.pc.nogpu")}
         </p>
       )}
-      <div className="tier-grid" role="radiogroup" aria-label={t("setup.tier.title")}>
+      <div className="tier-grid" role="radiogroup" aria-label={t("setup.tier.title")} onKeyDown={radioKeys}>
         {TIERS.map(([level, label, hint]) => (
           <button
             key={level}
@@ -533,7 +547,7 @@ function ModelStep({
     <>
       <h1>{t("setup.model.title")}</h1>
       <p className="muted">{t("setup.model.text")}</p>
-      <div className="row wrap" role="radiogroup" aria-label={t("setup.model.title")}>
+      <div className="row wrap" role="radiogroup" aria-label={t("setup.model.title")} onKeyDown={radioKeys}>
         {OPTIONS.map(([id, label, choose]) => (
           <button key={id} role="radio" aria-checked={mode === id} className={mode === id ? "chip active" : "chip"} onClick={choose}>
             {t(label)}
@@ -702,11 +716,25 @@ export function Setup({ live, onDone }: { live: LiveState; onDone: () => void })
   const { config, setConfig, save, reload, error } = useConfig();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
-  if (!config) return null;
+  if (!config) {
+    return (
+      <div className="setup">
+        <LoadError error={error} />
+      </div>
+    );
+  }
 
-  const finish = async () => {
+  const finish = async (skipping = false) => {
     setBusy(true);
-    const done = await save({ ...config, setup_completed: true });
+    let done = await save({ ...config, setup_completed: true });
+    // Al saltar el asistente, algo a medio escribir (una dirección no válida) no debe impedir salir:
+    // se marca como hecho y lo demás se queda como estaba en el servidor.
+    if (!done && skipping) {
+      done = await api
+        .patch("/api/config", { setup_completed: true })
+        .then(() => true)
+        .catch(() => false);
+    }
     setBusy(false);
     if (done) onDone();
   };
@@ -727,7 +755,7 @@ export function Setup({ live, onDone }: { live: LiveState; onDone: () => void })
           <h1>{t("setup.title")}</h1>
           <p className="muted">{t("setup.subtitle")}</p>
         </div>
-        <button className="link" onClick={() => void finish()}>
+        <button className="link" onClick={() => void finish(true)} disabled={busy}>
           {t("setup.skip")}
         </button>
       </header>

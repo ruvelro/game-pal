@@ -226,7 +226,10 @@ class OpenAICompatibleProvider:
             raise ProviderError(f"No se pudo contactar con {self.name}: {exc}") from exc
         if response.status_code >= 400:
             raise ProviderError(f"{self.name} respondió {response.status_code}: {_error_detail(response)}")
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(f"{self.name} no respondió con JSON: ¿es un servidor de modelos?") from exc
         if not isinstance(data, dict):
             raise ProviderError(f"Respuesta inesperada de {self.name}")
         return data

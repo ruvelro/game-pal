@@ -1,5 +1,32 @@
 # Cambios
 
+## Sin publicar
+
+Arreglos de una auditoría completa del proyecto.
+
+### Seguridad y privacidad
+
+- El plugin de un perfil se ejecuta desde el `plugin.py` en el que se confió: un `.pyc` incluido en el perfil ya no puede colarse.
+- Una captura de pantalla no sale del equipo si no lo has permitido, tampoco por el proveedor de respaldo ni hacia un servidor propio en internet.
+- El registro ya no guarda el texto de preguntas, respuestas ni lo que oye el micrófono. Para revisarlo tras una partida, pon `memory.log_conversations: true` en la configuración o arranca con `-v`.
+- Las fichas de la wiki se buscan al momento solo con los perfiles incluidos; para un perfil añadido por ti, `knowledge.wiki_lookup: all`.
+- La descarga de conocimiento comprueba la dirección a la que se conecta de verdad y el `robots.txt` del sitio al que redirige una página.
+- El navegador se abre con un enlace de un solo uso en vez de con el token, y la API rechaza lo que llega sin token antes de leerlo.
+- Un error al guardar una clave ya no la muestra en pantalla.
+- Las expresiones regulares de un perfil no pueden dejar colgado el programa; un guardado dañado deja de releerse sin fin.
+- pypdf 7.4.2 y Vite 8.4.6, con sus arreglos de seguridad.
+
+### Para jugar
+
+- Una pregunta que acaba después del plazo de escucha ya no se pierde.
+- Cambiar un ajuste a media respuesta ya no la corta, y mover el volumen o el overlay no reinicia la voz.
+- La GUI guarda solo lo que cambias: ya no deshace lo que game-pal detecta solo (juego, modelo, visión) ni la confianza en un plugin.
+- Si la voz no puede arrancar (sin micrófono, sin red), los atajos del chat y de silenciar siguen funcionando.
+- Al cambiar de juego no se arrastra la pantalla ni la conversación del anterior.
+- Leer la pantalla en 4K o Retina ya no frena la voz ni las respuestas.
+- Una descarga de wiki interrumpida al cerrar se retoma sola.
+- En la GUI: atajos con Esc y flechas, aviso de sesión caducada, «Probar voz» dice por qué no suena, y el asistente no cambia a la nube solo por mirar su pestaña.
+
 ## 0.1.1
 
 ### Para jugar

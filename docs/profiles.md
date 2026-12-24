@@ -203,7 +203,9 @@ class MiLector:
 
 `gamepal.evidence.formats` trae decodificadores seguros de LZ4 y LuaBins. Hay dos ejemplos completos: el de Hades II lee un formato binario comprimido y el de Stardew Valley lee XML con `defusedxml`, que rechaza entidades y DTD. Si tu juego guarda en XML, usa siempre `defusedxml` y nunca el `xml` de la biblioteca estándar.
 
-Los plugins son código que se ejecuta en el equipo del jugador. Si instalas un perfil de otra persona, game-pal no cargará su plugin hasta que confíes en él desde la página **Juego**, y volverá a preguntar si el fichero cambia.
+Los plugins son código que se ejecuta en el equipo del jugador. Si instalas un perfil de otra persona, game-pal no cargará su plugin hasta que confíes en él desde la página **Juego**, y volverá a preguntar si el fichero cambia. La confianza cubre solo `plugin.py`, que debe valerse por sí mismo (sin importar otros ficheros del perfil), y se ejecuta siempre ese fichero, nunca una versión compilada.
+
+Con un perfil que no viene con game-pal, las fichas de la wiki declarada en `knowledge.lookup` no se buscan hasta que el jugador pone `knowledge.wiki_lookup: all` en su configuración: esa wiki recibe palabras de la pregunta y de la pantalla. Las expresiones regulares (`pattern`, `id_pattern`) no pueden repetir algo que ya se repite, como `(a+)+`.
 
 ## Avisos por su cuenta y prompts
 

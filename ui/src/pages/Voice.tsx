@@ -41,9 +41,14 @@ export function VoiceSections({
 }) {
   const [devices, setDevices] = useState<Devices | null>(null);
   const [detecting, setDetecting] = useState(false);
-  const baseline = useRef<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  // Lo último que se sabía del mando al empezar a detectar: solo vale una pulsación posterior.
+  const baseline = useRef<{ button: string | null; at: number | null } | null>(null);
   const voice = config.voice;
   const update = (patch: Partial<AppConfig["voice"]>) => setConfig({ ...config, voice: { ...voice, ...patch } });
+  // El sondeo del mando dura varios renders: usa siempre la configuración del momento, no la de cuando empezó.
+  const latest = useRef({ config, setConfig });
+  latest.current = { config, setConfig };
 
   useEffect(() => {
     api
@@ -54,22 +59,40 @@ export function VoiceSections({
 
   useEffect(() => {
     if (!detecting) return;
+    let stopped = false;
     const id = window.setInterval(async () => {
       const next = await api.get<Devices>("/api/voice/devices").catch(() => null);
-      if (!next) return;
+      if (!next || stopped) return;
       setDevices(next);
-      if (next.last_button && next.last_button !== baseline.current) {
-        update({ push_to_talk: { ...voice.push_to_talk, gamepad_button: next.last_button } });
+      // La primera respuesta fija el punto de partida, leído ahora del servidor y no de una lista antigua.
+      if (baseline.current === null) {
+        baseline.current = { button: next.last_button, at: next.last_button_at ?? null };
+        return;
+      }
+      const pressed =
+        next.last_button !== null &&
+        (next.last_button !== baseline.current.button || (next.last_button_at ?? null) !== baseline.current.at);
+      if (pressed && next.last_button) {
+        const now = latest.current.config;
+        latest.current.setConfig({
+          ...now,
+          voice: { ...now.voice, push_to_talk: { ...now.voice.push_to_talk, gamepad_button: next.last_button } },
+        });
         setDetecting(false);
       }
     }, 400);
-    return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+    };
   }, [detecting]);
 
   const speaks = config.output.answers.includes("voice");
   const testVoice = async () => {
-    if (await save(config)) await api.post("/api/voice/say", { text: t("voice.tts.sample") }).catch(() => undefined);
+    setVoiceError(null);
+    if (!(await save(config))) return;
+    // Sin la voz como salida no hay con qué hablar: el servidor lo dice y se enseña, en vez de callar.
+    await api.post("/api/voice/say", { text: t("voice.tts.sample") }).catch((e: Error) => setVoiceError(e.message));
   };
 
   return (
@@ -143,14 +166,20 @@ export function VoiceSections({
                     </select>
                     <button
                       onClick={() => {
-                        baseline.current = devices?.last_button ?? null;
-                        setDetecting(true);
+                        baseline.current = null;
+                        setDetecting(!detecting);
                       }}
-                      disabled={!devices?.gamepads.length}
+                      disabled={!detecting && !devices?.gamepads.length}
+                      aria-pressed={detecting}
                     >
-                      {detecting ? t("voice.ptt.detecting") : t("voice.ptt.detect")}
+                      {detecting ? t("common.cancel") : t("voice.ptt.detect")}
                     </button>
                   </div>
+                  {detecting && (
+                    <span className="field-hint" role="status">
+                      {t("voice.ptt.detecting")}
+                    </span>
+                  )}
                   {devices && (
                     <span className="field-hint">
                       {t("voice.ptt.gamepads")}: {devices.gamepads.join(", ") || "—"}
@@ -237,6 +266,11 @@ export function VoiceSections({
             {t("voice.tts.test")}
           </button>
         </div>
+        {voiceError && (
+          <p className="error-text small" role="alert">
+            {voiceError}
+          </p>
+        )}
         <Advanced>
           <Field label={t("voice.tts.backend")}>
             <select
