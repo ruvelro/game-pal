@@ -1,4 +1,4 @@
-"""Detección automática del servidor y el modelo local, y del juego abierto.
+"""Detección automática del servidor y el modelo local.
 
 Solo rellena huecos: nunca cambia un modelo, una ventana o un perfil que el jugador eligió a mano.
 """
@@ -11,10 +11,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from gamepal.capture import WindowInfo, match_window
 from gamepal.checks import Probe, discover_servers, identify, probe_local, real_probe, server_name
 from gamepal.config import AppConfig
-from gamepal.profiles import LoadedProfile
 from gamepal.providers import ProviderError
 
 # Modelos que no sirven para conversar: embeddings, reordenadores, voz…
@@ -76,45 +74,6 @@ async def choose_local_model(
         if model:
             return ModelChoice(name, server_url, model)
     return None
-
-
-def _target(loaded: LoadedProfile) -> tuple[list[str], str | None]:
-    game = loaded.profile.game
-    return list(game.process), game.window_title
-
-
-def game_is_open(loaded: LoadedProfile, windows: list[WindowInfo], foreground: int | None) -> bool:
-    processes, title = _target(loaded)
-    return bool(processes or title) and match_window(windows, processes, title, foreground) is not None
-
-
-def detect_game(profiles: dict[str, LoadedProfile], windows: list[WindowInfo], foreground: int | None) -> str | None:
-    """El perfil cuyo juego está abierto. Si hay varios, el de primer plano y luego el de ventana más grande."""
-    found: list[tuple[bool, int, str]] = []
-    for profile_id, loaded in profiles.items():
-        processes, title = _target(loaded)
-        if not processes and not title:
-            continue
-        window = match_window(windows, processes, title, foreground)
-        if window is not None:
-            found.append((window.pid == foreground, window.area, profile_id))
-    return max(found)[2] if found else None
-
-
-def next_profile(
-    config: AppConfig,
-    current: LoadedProfile | None,
-    profiles: dict[str, LoadedProfile],
-    windows: list[WindowInfo],
-    foreground: int | None,
-) -> str | None:
-    """A qué perfil cambiar, o None si hay que dejar el actual."""
-    if not config.auto_detect_game or config.window_title:
-        return None
-    if current is not None and game_is_open(current, windows, foreground):
-        return None
-    detected = detect_game(profiles, windows, foreground)
-    return detected if detected and detected != config.profile else None
 
 
 async def model_sees(base_url: str, model: str, api_key: str | None = None) -> bool:

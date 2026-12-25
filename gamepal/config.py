@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -14,8 +15,9 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from gamepal.profiles.model import GENERIC_PROFILE_ID
 from gamepal.texts import tr
 
 OcrBackendName = Literal["rapidocr", "apple-vision", "windows-ocr", "none"]
@@ -138,6 +140,10 @@ class GenerationConfig(_Model):
     thinking: bool = False
     # Margen para pensar, aparte de la respuesta.
     thinking_tokens: int = Field(default=2048, ge=512, le=16384)
+    # Cuándo va una captura de la pantalla con la pregunta, si hay un modelo que ve. «asked»: solo si la pregunta
+    # habla de lo que se ve. «always»: siempre. «auto»: siempre en los juegos sin pantallas declaradas (sin perfil
+    # o con un perfil de solo datos), donde la captura es lo único que dice qué está pasando.
+    look: Literal["auto", "always", "asked"] = "auto"
 
     def think_budget(self) -> int:
         """Tokens para pensar en una respuesta al jugador: 0 si no se le deja."""
@@ -268,6 +274,33 @@ class GuiConfig(_Model):
 
 CONFIG_VERSION = 2
 
+GAME_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}$"
+
+
+class GameWiki(_Model):
+    """Una wiki que el jugador aceptó para un juego: en ella se buscan las fichas de lo que se ve o se pregunta."""
+
+    api: str = Field(pattern=r"^https://[^\s?#]+/api\.php$", max_length=300)
+    language: str = Field(default="en", min_length=2, max_length=8)
+    name: str = Field(default="", max_length=80)
+    url: str = Field(default="", max_length=300)
+
+
+class GameEntry(_Model):
+    """Un juego que game-pal conoce sin que tenga perfil: cómo se llama y cómo encontrar su ventana."""
+
+    name: str = Field(min_length=1, max_length=80)
+    # De dónde se supo: la biblioteca de un lanzador, una ventana que el jugador confirmó o un nombre puesto a mano.
+    source: Literal["steam", "window", "manual"] = "manual"
+    process: list[str] = Field(default_factory=list, max_length=8)
+    window_title: str | None = Field(default=None, max_length=200)
+    store_id: str | None = Field(default=None, max_length=40)
+    install_dir: str | None = None
+    # Idioma en que está este juego; vacío: el general.
+    game_language: str | None = None
+    # Wikis aceptadas por el jugador para este juego.
+    wikis: list[GameWiki] = Field(default_factory=list, max_length=8)
+
 
 class AppConfig(_Model):
     version: int = CONFIG_VERSION
@@ -275,11 +308,15 @@ class AppConfig(_Model):
     setup_completed: bool = False
     # Nivel de hardware elegido en el asistente (0-3). Vacío: sin elegir.
     hardware_tier: int | None = Field(default=None, ge=0, le=3)
-    profile: str = "generic"
+    profile: str = GENERIC_PROFILE_ID
     # Cambia solo al perfil del juego que esté abierto. Elegir un perfil a mano lo desactiva.
     auto_detect_game: bool = True
     # Ventana elegida a mano cuando el perfil no identifica el juego.
     window_title: str | None = None
+    # Juego sin perfil al que se está jugando (clave de `games`). Solo cuenta con el perfil genérico.
+    game: str | None = None
+    # Juegos sin perfil conocidos: los de un lanzador se apuntan solos y los demás, cuando el jugador los confirma.
+    games: dict[str, GameEntry] = Field(default_factory=dict)
     # Carpeta de instalación elegida por el usuario, por id de perfil.
     game_dirs: dict[str, str] = Field(default_factory=dict)
     # Carpeta de guardados elegida por el usuario, por id de perfil.
@@ -300,6 +337,40 @@ class AppConfig(_Model):
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     gui: GuiConfig = Field(default_factory=GuiConfig)
+
+    @field_validator("games")
+    @classmethod
+    def _game_ids(cls, games: dict[str, GameEntry]) -> dict[str, GameEntry]:
+        for game_id in games:
+            if not re.match(GAME_ID_PATTERN, game_id):
+                raise ValueError(tr(f"Id de juego no válido: {game_id}", f"Invalid game id: {game_id}"))
+        return games
+
+    def active_game(self) -> GameEntry | None:
+        """El juego sin perfil al que se está jugando, si lo hay."""
+        if self.profile != GENERIC_PROFILE_ID or self.game is None:
+            return None
+        return self.games.get(self.game)
+
+    def data_key(self) -> str:
+        """Bajo qué nombre se guardan el conocimiento y la memoria: el juego sin perfil o, si no, el perfil."""
+        return self.game if self.game is not None and self.active_game() is not None else self.profile
+
+
+def follow_game_language(config: AppConfig, previous: AppConfig) -> AppConfig:
+    """Cada juego sin perfil recuerda su idioma: al entrar en él se recupera y al cambiarlo se le apunta."""
+    entry = config.active_game()
+    if entry is None or config.game is None:
+        return config
+    same_game = previous.active_game() is not None and previous.game == config.game
+    if not same_game:
+        if entry.game_language and entry.game_language != config.game_language:
+            return config.model_copy(update={"game_language": entry.game_language})
+        return config
+    if config.game_language != previous.game_language and entry.game_language != config.game_language:
+        games = {**config.games, config.game: entry.model_copy(update={"game_language": config.game_language})}
+        return config.model_copy(update={"games": games})
+    return config
 
 
 def first_run_config() -> AppConfig:

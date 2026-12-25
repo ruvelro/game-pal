@@ -1426,3 +1426,67 @@ pre.log {
 details.notice > summary {
   cursor: pointer;
 }
+
+/* Juegos abiertos: a qué se juega y qué se puede elegir. */
+.games {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.games-active {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.games-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.games-list > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.games-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.games-name input {
+  max-width: 320px;
+}
+
+.games-known summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.games-adopt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.games-adopt > span {
+  flex: 1;
+  min-width: 220px;
+}

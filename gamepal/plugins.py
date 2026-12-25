@@ -1,7 +1,7 @@
 """Plugins de perfil: código opcional que acompaña a un perfil para lo que no se puede declarar en YAML.
 
-Hoy el único punto de extensión es el lector de guardados. Un plugin es código Python que se ejecuta
-dentro de game-pal, así que:
+Hay dos puntos de extensión: el lector de guardados y los datos exactos (las cuentas propias del juego, ya
+hechas, que acompañan a cada pregunta). Un plugin es código Python que se ejecuta dentro de game-pal, así que:
 - los perfiles incluidos se consideran de confianza;
 - los del usuario solo se cargan si este confía expresamente en ese fichero concreto (por su hash);
   si el fichero cambia, la confianza se pierde.
@@ -43,7 +43,7 @@ class UntrustedPluginError(PluginError):
 
 @dataclass(frozen=True, slots=True)
 class SaveFact:
-    """Un hecho leído del guardado. `key` identifica el hueco (p. ej. «weapon» o «boon:ZeusWeaponBoon»)."""
+    """Un hecho leído del guardado. `key` identifica el hueco (p. ej. «weapon» o «item:IronSword»)."""
 
     key: str
     kind: str
@@ -68,6 +68,26 @@ class SaveReader(Protocol):
         ...
 
     def read(self, path: Path) -> SaveSnapshot: ...
+
+
+@dataclass(frozen=True, slots=True)
+class GroundingContext:
+    """Lo que hay cuando se va a responder: lo dicho y lo visto, el idioma de la respuesta y el estado conocido."""
+
+    # La pregunta, lo reconocido en pantalla y el texto leído, todo junto.
+    text: str
+    language: str
+    # Los hechos de la partida, como los da el registro: key, kind, subject, label, value, details, origin.
+    facts: list[dict[str, Any]] = field(default_factory=list)
+
+
+class GroundingHook(Protocol):
+    def ground(self, context: GroundingContext) -> list[str]:
+        """Bloques de texto con hechos ya calculados que vienen a cuento, listos para el modelo.
+
+        Cada bloque va entre etiquetas (<datos_del_juego>, <calendario>) y en el idioma de la respuesta.
+        """
+        ...
 
 
 def plugin_digest(path: Path) -> str:
@@ -108,12 +128,10 @@ def load_plugin(loaded: LoadedProfile, trusted: dict[str, str]) -> Any | None:
     return module
 
 
-def save_reader(loaded: LoadedProfile, trusted: dict[str, str]) -> SaveReader | None:
-    reference = loaded.profile.evidence.save_reader
-    if not reference:
-        return None
+def _factory(loaded: LoadedProfile, trusted: dict[str, str], reference: str) -> Any:
+    """La clase o función del plugin a la que apunta una referencia «plugin:Nombre» del perfil."""
     if not reference.startswith("plugin:"):
-        raise PluginError(tr(f"Referencia de lector no válida: {reference}", f"Invalid reader reference: {reference}"))
+        raise PluginError(tr(f"Referencia de plugin no válida: {reference}", f"Invalid plugin reference: {reference}"))
     module = load_plugin(loaded, trusted)
     if module is None:
         raise PluginError(
@@ -122,13 +140,35 @@ def save_reader(loaded: LoadedProfile, trusted: dict[str, str]) -> SaveReader | 
                 f"The profile declares {reference} but does not include {PLUGIN_FILE}",
             )
         )
-    factory = getattr(module, reference.removeprefix("plugin:"), None)
+    name = reference.removeprefix("plugin:")
+    factory = getattr(module, name, None)
     if factory is None:
+        raise PluginError(tr(f"El plugin no define {name}", f"The plugin does not define {name}"))
+    return factory
+
+
+def save_reader(loaded: LoadedProfile, trusted: dict[str, str]) -> SaveReader | None:
+    reference = loaded.profile.evidence.save_reader
+    if not reference:
+        return None
+    reader: SaveReader = _factory(loaded, trusted, reference)()
+    return reader
+
+
+def grounding_hook(loaded: LoadedProfile, trusted: dict[str, str]) -> GroundingHook | None:
+    """Los datos exactos del perfil, si los declara. Recibe el perfil cargado para leer sus tablas."""
+    reference = loaded.profile.grounding
+    if not reference:
+        return None
+    try:
+        hook: GroundingHook = _factory(loaded, trusted, reference)(loaded)
+    except PluginError:
+        raise
+    except Exception as exc:
         raise PluginError(
             tr(
-                f"El plugin no define {reference.removeprefix('plugin:')}",
-                f"The plugin does not define {reference.removeprefix('plugin:')}",
+                f"Los datos exactos de '{loaded.profile.id}' no se pudieron preparar: {exc}",
+                f"The exact data of '{loaded.profile.id}' could not be prepared: {exc}",
             )
-        )
-    reader: SaveReader = factory()
-    return reader
+        ) from exc
+    return hook

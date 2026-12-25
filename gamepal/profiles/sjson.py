@@ -1,4 +1,4 @@
-"""Lector tolerante de SJSON, el formato de datos de texto que usan algunos juegos (p. ej. Hades II).
+"""Lector tolerante de SJSON, el formato de datos de texto que usan algunos juegos.
 
 SJSON se parece a JSON sin comillas en las claves, con `=` en lugar de `:`, comas opcionales y
 comentarios `//` y `/* */`. Solo se leen datos; nunca se ejecuta nada.

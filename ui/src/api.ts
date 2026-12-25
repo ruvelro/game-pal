@@ -98,6 +98,7 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
   put: <T>(path: string, body: unknown) => request<T>("PUT", path, body),
+  delete: <T>(path: string) => request<T>("DELETE", path),
   patch: <T>(path: string, body: unknown) => request<T>("PATCH", path, body),
   /** Guardado de última hora al cerrar o cambiar de página: sigue en vuelo aunque la pestaña se cierre. */
   patchOnLeave: (path: string, body: unknown): void => {
@@ -139,10 +140,17 @@ export interface EvidenceFact {
   evidence: string;
 }
 
+/** Cómo enseña el perfil el estado de la partida: grupos, plantillas y textos por idioma. */
+export interface StateView {
+  groups: Array<{ title: Record<string, string>; kinds: string[]; format: Record<string, string>; header: boolean }>;
+  words: Record<string, Record<string, string>>;
+}
+
 export interface EvidenceSnapshot {
   run: string | null;
   facts: EvidenceFact[];
   offers: EvidenceFact[];
+  view?: StateView;
   save: {
     at: number | null;
     path: string | null;
@@ -362,7 +370,7 @@ export interface AppConfig {
     "reasoning" | "fast" | "vision",
     { provider: "local" | "openai" | "anthropic" | "openrouter"; fallback: "none" | "local" | "openai" | "anthropic" | "openrouter" }
   >;
-  generation: { answer_tokens: number; thinking: boolean; thinking_tokens: number };
+  generation: { answer_tokens: number; thinking: boolean; thinking_tokens: number; look: "auto" | "always" | "asked" };
   voice: VoiceConfig;
   output: OutputConfig;
   knowledge: {
@@ -445,6 +453,8 @@ export interface Status {
   version: string;
   paused: boolean;
   profile: { id: string; name: string } | null;
+  /** A qué se juega, tenga perfil o no, y cuánto sabe game-pal de ese juego (0-3). */
+  game: { name: string | null; level: number };
   capture_backend: string | null;
   ocr_backend: string | null;
   errors: Record<string, string>;
@@ -456,6 +466,8 @@ export interface ProfileSummary {
   name: string;
   description: string;
   bundled: boolean;
+  verified: boolean;
+  level: number;
   screens: number;
   sources: number;
 }
@@ -500,6 +512,55 @@ export interface ConnectionReport {
   model: string;
   models: string[];
   steps: ConnectionStep[];
+}
+
+/** Una ventana abierta que es, o podría ser, un juego. `window`: solo se propone, lo confirma el jugador. */
+export interface OpenGame {
+  kind: "profile" | "library" | "known" | "window";
+  name: string;
+  level: number;
+  /** Falso si el perfil aún no se ha comprobado jugando. */
+  verified: boolean;
+  profile: string | null;
+  game: string | null;
+  window: number;
+  title: string;
+  process: string;
+  active: boolean;
+}
+
+/** Una wiki del juego, o su artículo en Wikipedia, que se propone al jugador. */
+export interface WikiCandidate {
+  kind: "wiki" | "article";
+  name: string;
+  url: string;
+  language: string;
+  articles: number;
+  host: string;
+}
+
+export interface SaveLocations {
+  page: string | null;
+  url: string | null;
+  paths: Array<{ system: string; path: string }>;
+}
+
+export interface GamesInfo {
+  active: {
+    key: string;
+    name: string | null;
+    profile: string | null;
+    game: string | null;
+    source: string | null;
+    level: number;
+    verified: boolean;
+    /** Wikis aceptadas para este juego; `lookup`: si se buscan fichas en ella con la configuración actual. */
+    wikis: Array<{ api: string; name: string; url: string; language: string; lookup: boolean }>;
+  };
+  known: Array<{ id: string; name: string; source: "steam" | "window" | "manual" }>;
+  open: OpenGame[];
+  /** Lo guardado antes sin saber de qué juego era; solo cuenta con un juego sin perfil en uso. */
+  unassigned: { sources: number; sessions: number; lessons: number };
 }
 
 export interface WindowSummary {

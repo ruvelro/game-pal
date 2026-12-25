@@ -17,12 +17,18 @@ from gamepal.events import AnswerUpdate, QuestionAsked
 from gamepal.knowledge.lookup import WikiLookup, WikiPage, candidates, prose_first
 from gamepal.knowledge.service import KnowledgeService
 from gamepal.knowledge.store import KnowledgeStore
+from gamepal.plugins import GroundingContext, grounding_hook, load_plugin
 from gamepal.profiles import LoadedProfile, ProfileStore, load_profile
 from gamepal.providers import AnswerCutShort, Message, ProviderError
-from gamepal.reference import Reference, Today, words
+from gamepal.reference import words
 from gamepal.voice import tts
 
+# Las cuentas del calendario y de los cultivos son del plugin de Stardew: se prueban a través de él.
+_PROFILES = Path(__file__).resolve().parent.parent / "profiles"
+Today = load_plugin(load_profile(_PROFILES / "stardew-valley", bundled=True), {}).Today
 SPRING_18 = Today("spring", 18, 3)
+# El día tal como lo deja en el registro el lector de guardados.
+DAY_FACT = {"key": "day", "kind": "day", "details": {"season": "spring", "day": 18, "year": 3}}
 
 
 @pytest.fixture
@@ -31,14 +37,14 @@ def stardew(repo_profiles: Path, tmp_path: Path) -> LoadedProfile:
 
 
 @pytest.fixture
-def reference(stardew: LoadedProfile) -> Reference:
-    return Reference.from_profile(stardew)
+def reference(stardew: LoadedProfile) -> Any:
+    return grounding_hook(stardew, {})
 
 
 # Calendario y tablas ---------------------------------------------------------------------------
 
 
-def test_calendar_counts_the_days_left(reference: Reference) -> None:
+def test_calendar_counts_the_days_left(reference: Any) -> None:
     text = reference.calendar(SPRING_18, "es")
     assert "Hoy es el día 18 de primavera, año 3" in text
     assert "quedan 10 (del día 19 al 28)" in text
@@ -47,7 +53,7 @@ def test_calendar_counts_the_days_left(reference: Reference) -> None:
     assert reference.calendar(None, "es") == ""
 
 
-def test_crops_are_found_by_name_in_any_language_and_plural(reference: Reference) -> None:
+def test_crops_are_found_by_name_in_any_language_and_plural(reference: Any) -> None:
     def rows(text: str) -> list[str]:
         return [e["names"]["en"] for _, entries in reference.find(text, SPRING_18) for e in entries]
 
@@ -57,7 +63,7 @@ def test_crops_are_found_by_name_in_any_language_and_plural(reference: Reference
     assert rows("¿Qué hago con la katana de lava?") == []
 
 
-def test_a_general_question_brings_the_crops_of_the_season(reference: Reference) -> None:
+def test_a_general_question_brings_the_crops_of_the_season(reference: Any) -> None:
     found = reference.find("¿Qué me recomiendas plantar mañana?", SPRING_18)
     names = {e["names"]["en"] for _, entries in found for e in entries}
     assert {"Parsnip", "Potato", "Kale"} <= names
@@ -70,7 +76,7 @@ def test_a_general_question_brings_the_crops_of_the_season(reference: Reference)
     assert "Cauliflower" in {e["names"]["en"] for _, entries in named for e in entries}
 
 
-def test_the_calendar_lists_festivals_and_the_next_one(reference: Reference) -> None:
+def test_the_calendar_lists_festivals_and_the_next_one(reference: Any) -> None:
     text = reference.calendar(SPRING_18, "es")
     assert "Festival del huevo (día 13, ya pasó)" in text
     assert "Festival del Desierto (días 15 a 17, ya pasó)" in text
@@ -85,7 +91,7 @@ def test_the_calendar_lists_festivals_and_the_next_one(reference: Reference) -> 
     assert "The next festival is Egg Festival: in 13 days (day 13 of spring)" in winter
 
 
-def test_seeds_sold_only_at_a_past_festival_are_flagged(reference: Reference) -> None:
+def test_seeds_sold_only_at_a_past_festival_are_flagged(reference: Any) -> None:
     lines = reference.render("fresa chirivía", SPRING_18, "es").splitlines()
     strawberry = next(line for line in lines if line.startswith("- Fresa"))
     parsnip = next(line for line in lines if line.startswith("- Chirivía"))
@@ -97,7 +103,7 @@ def test_seeds_sold_only_at_a_past_festival_are_flagged(reference: Reference) ->
     assert "ahora no se vende" not in early
 
 
-def test_the_most_profitable_crops_come_already_ranked(reference: Reference) -> None:
+def test_the_most_profitable_crops_come_already_ranked(reference: Any) -> None:
     text = reference.render("¿Qué planto hoy?", SPRING_18, "es")
     assert (
         "Más beneficio por semilla plantada hoy (día 18), sin abono y vendiendo la cosecha sin procesar: "
@@ -108,7 +114,7 @@ def test_the_most_profitable_crops_come_already_ranked(reference: Reference) -> 
     assert "Fresa 140 g (2 × 120 g − semilla 100 g)" in reference.render("¿Qué planto?", Today("spring", 13, 1), "es")
 
 
-def test_rows_carry_the_dates_already_counted(reference: Reference) -> None:
+def test_rows_carry_the_dates_already_counted(reference: Any) -> None:
     text = reference.render("chirivía coliflor judía verde maíz fresa", SPRING_18, "es")
     lines = {line.split(" · ")[0]: line for line in text.splitlines() if line.startswith("- ")}
     assert (
@@ -233,7 +239,12 @@ class Recorder:
         raise ProviderError("sin palabras clave en este test")
 
 
-async def _answer(provider: Recorder, stardew: LoadedProfile, reference: Reference, *texts: str) -> AnswerUpdate:
+def _exact(reference: Any, text: str, language: str) -> list[str]:
+    blocks: list[str] = reference.ground(GroundingContext(text, language, [DAY_FACT]))
+    return blocks
+
+
+async def _answer(provider: Recorder, stardew: LoadedProfile, reference: Any, *texts: str) -> AnswerUpdate:
     """Hace las preguntas una tras otra y devuelve la última respuesta."""
     bus = EventBus()
 
@@ -242,7 +253,8 @@ async def _answer(provider: Recorder, stardew: LoadedProfile, reference: Referen
 
     assistant = Assistant(
         bus, config=lambda: AppConfig(), provider=lambda: provider, profile=lambda: stardew,  # type: ignore[arg-type,return-value]
-        screen=lambda: None, read=lambda: None, reference=lambda: reference, today=lambda: SPRING_18, lookup=lookup,
+        screen=lambda: None, read=lambda: None, exact=lambda text, language: _exact(reference, text, language),
+        lookup=lookup,
     )  # fmt: skip
     runner = asyncio.create_task(assistant.run())
     await asyncio.sleep(0)
@@ -260,7 +272,7 @@ async def _answer(provider: Recorder, stardew: LoadedProfile, reference: Referen
         runner.cancel()
 
 
-async def test_answers_get_exact_facts_and_rules(stardew: LoadedProfile, reference: Reference) -> None:
+async def test_answers_get_exact_facts_and_rules(stardew: LoadedProfile, reference: Any) -> None:
     provider = Recorder("Las **chirivías** tardan 4 días [2].")
     event = await _answer(provider, stardew, reference, "¿Cuánto tardan las chirivías?")
     system, question = provider.messages[0].text, provider.messages[-1].text
@@ -274,7 +286,7 @@ async def test_answers_get_exact_facts_and_rules(stardew: LoadedProfile, referen
     assert event.sources == []  # la [2] no existe: solo hay una ficha, la [1]
 
 
-async def test_a_cut_answer_says_so(stardew: LoadedProfile, reference: Reference) -> None:
+async def test_a_cut_answer_says_so(stardew: LoadedProfile, reference: Any) -> None:
     event = await _answer(Recorder("Planta chirivías porque", cut=True), stardew, reference, "¿Qué planto?")
     assert event.text.startswith("Planta chirivías porque…")
     assert "Respuesta cortada" in event.text
@@ -290,7 +302,7 @@ def test_follow_ups_are_told_apart() -> None:
     assert not is_follow_up("¿Qué me recomiendas plantar mañana?")
 
 
-async def test_only_follow_ups_carry_the_conversation(stardew: LoadedProfile, reference: Reference) -> None:
+async def test_only_follow_ups_carry_the_conversation(stardew: LoadedProfile, reference: Any) -> None:
     # Una pregunta nueva va sin las respuestas anteriores: el modelo copiaba de ellas sus errores.
     provider = Recorder("Evita las judías verdes.")
     await _answer(provider, stardew, reference, "¿Qué planto mañana?", "¿Qué hago con la katana de lava?")
@@ -396,8 +408,7 @@ def test_overlay_closes_when_game_pal_is_gone(monkeypatch: pytest.MonkeyPatch) -
         overlay.watch_parent(os.getpid(), interval=0)
 
 
-def test_crop_table_is_valid_json_friendly(stardew: LoadedProfile) -> None:
-    reference = Reference.from_profile(stardew)
+def test_crop_table_is_valid_json_friendly(reference: Any) -> None:
     crops = reference.tables[0].entries
     assert len(crops) >= 40
     parsnip = next(c for c in crops if c["names"]["en"] == "Parsnip")
@@ -405,12 +416,12 @@ def test_crop_table_is_valid_json_friendly(stardew: LoadedProfile) -> None:
     json.dumps(crops)  # solo datos simples
 
 
-async def test_answering_back_carries_the_conversation(stardew: LoadedProfile, reference: Reference) -> None:
+async def test_answering_back_carries_the_conversation(stardew: LoadedProfile, reference: Any) -> None:
     # Contestar a game-pal sin frase clave («¿Quieres que te diga cuáles?» «Sí») sigue la conversación.
     provider = Recorder("Chirivías y coliflores.")
     assistant = Assistant(
         EventBus(), config=lambda: AppConfig(), provider=lambda: provider, profile=lambda: stardew,
-        screen=lambda: None, read=lambda: None, reference=lambda: reference,
+        screen=lambda: None, read=lambda: None,
     )  # fmt: skip
     assistant._history.extend(
         [Turn("¿Qué planto?", "Depende del día. ¿Quieres que te diga cuáles?"), Turn("¿Y cuánto tardan?", "4 días.")]

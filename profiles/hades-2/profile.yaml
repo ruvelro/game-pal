@@ -8,7 +8,11 @@ id: hades-2
 name: Hades II
 version: 1
 description: Roguelike de Supergiant Games. Reconoce bendiciones, mejoras, recuerdos, jefes y victorias.
+# Hecho con datos de ejemplo: aún no se ha comprobado jugando. Al probarlo con el juego, quita esta línea.
+verified: false
 game:
+  ids:
+    steam: [1145350]
   process: [Hades2, Hades II]
   window_title: Hades II
   languages_supported: [en, es, fr, de, it, pt, ja, ko, zh, ru, pl]
@@ -146,6 +150,35 @@ screens:
 
 evidence:
   save_reader: plugin:HadesSaveReader
+  # Lo que se coge de una oferta es una bendición si su id acaba así; si no, un objeto.
+  offer_kinds:
+    - { match: "Boon$", kind: boon }
+  state:
+    order: [weapon, aspect, keepsake, familiar, boon, hammer, item, room, stat, arcana]
+    groups:
+      - title: { es: Equipo, en: Loadout }
+        kinds: [weapon, aspect, keepsake, familiar]
+        format: &mejora
+          es: "{label}[ · {Rarity}][ · nivel {StackNum>1}]"
+          en: "{label}[ · {Rarity}][ · level {StackNum>1}]"
+      - title: { es: Bendiciones, en: Boons }
+        kinds: [boon, hammer]
+        format: *mejora
+      - title: { es: Arcanas, en: Arcana }
+        kinds: [arcana]
+        format: *mejora
+      - title: { es: Objetos, en: Items }
+        kinds: [item]
+      - title: { es: Partida, en: Run }
+        kinds: [stat, room]
+        format:
+          es: "{subject}[: {value}][ · {encounter}]"
+          en: "{subject}[: {value}][ · {encounter}]"
+    words:
+      health: { es: Salud, en: Health }
+      mana: { es: Magia, en: Magick }
+      last_stands: { es: Desafíos a la muerte, en: Death Defiances }
+      depth: { es: Profundidad, en: Depth }
   save_paths:
     windows: ["%USERPROFILE%/Saved Games/Hades II"]
     macos:
@@ -164,3 +197,6 @@ knowledge:
 
 prompts:
   advisor: prompts/advisor.md
+  task_boss_briefing: prompts/task_boss_briefing.md
+  task_suggest_keepsake: prompts/task_suggest_keepsake.md
+  task_run_summary: prompts/task_run_summary.md

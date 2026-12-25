@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from gamepal import ui_build
 from gamepal.capture import CaptureBackend, CaptureUnavailableError, WindowInfo, create_backend, match_window
 from gamepal.config import AppConfig, OcrBackendName, load_config, rapidocr_available
+from gamepal.games import capture_target, game_name
 from gamepal.paths import AppPaths, bundled_profiles_dir
 from gamepal.permissions import State
 from gamepal.permissions import state as permission_state
@@ -241,11 +242,13 @@ def check_game(
                 "Pick another profile on the Game page or fix this one (game-pal profiles tells you what is wrong).",
             ),
         )
-    name = profile.profile.name
-    game = profile.profile.game
-    processes, wanted = list(game.process), game.window_title
-    if config.window_title:
-        processes, wanted = [], config.window_title
+    # Con un juego sin perfil, el nombre y la ventana son los del juego.
+    name = game_name(config, profile) or profile.profile.name
+    # Un juego sin perfil no es «el perfil Terraria»: es Terraria, sin perfil.
+    unprofiled = config.active_game() is not None
+    label_es = f"{name} (sin perfil)" if unprofiled else f"Perfil {name}"
+    label_en = f"{name} (no profile)" if unprofiled else f"Profile {name}"
+    processes, wanted = capture_target(config, profile)
     if not processes and not wanted:
         return Check(
             id="game",
@@ -253,8 +256,8 @@ def check_game(
             state="warn",
             required=False,
             detail=tr(
-                f"Perfil {name}: aún no sabe qué ventana mirar",
-                f"Profile {name}: it does not know which window to watch yet",
+                f"{label_es}: aún no sabe qué ventana mirar",
+                f"{label_en}: it does not know which window to watch yet",
             ),
             fix=tr(
                 "Abre el juego y elige su ventana en la página Juego.",
@@ -262,9 +265,7 @@ def check_game(
             ),
         )
     if windows is None:
-        return Check(
-            id="game", title=title, state="off", required=False, detail=tr(f"Perfil {name}", f"Profile {name}")
-        )
+        return Check(id="game", title=title, state="off", required=False, detail=tr(label_es, label_en))
     window = match_window(windows, processes, wanted, foreground)
     if window is None and processes and _running(processes):
         return Check(
@@ -286,7 +287,7 @@ def check_game(
             title=title,
             state="warn",
             required=False,
-            detail=tr(f"Perfil {name}: el juego no está abierto", f"Profile {name}: the game is not open"),
+            detail=tr(f"{label_es}: el juego no está abierto", f"{label_en}: the game is not open"),
             fix=tr(
                 "Ábrelo en modo ventana o ventana sin bordes: la pantalla completa exclusiva no se puede capturar.",
                 "Open it in windowed or borderless mode: exclusive full screen cannot be captured.",
