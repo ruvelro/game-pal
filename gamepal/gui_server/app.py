@@ -468,6 +468,7 @@ def create_app(
                 "level": support_level(loaded),
             },
             "known": [{"id": key, "name": game.name, "source": game.source} for key, game in config.games.items()],
+            "unassigned": await asyncio.to_thread(daemon.unassigned_data),
             "open": [
                 {
                     "kind": game.kind,
@@ -499,6 +500,17 @@ def create_app(
                 tr("Ese juego o esa ventana ya no está: vuelve a mirar", "That game or window is gone: look again"),
             ) from None
         return {"key": key}
+
+    @app.post("/api/games/adopt", dependencies=auth)
+    async def adopt_unassigned() -> dict[str, bool]:
+        """Trae al juego sin perfil en uso lo que se guardó antes sin saber de qué juego era."""
+        try:
+            return await daemon.adopt_unassigned()
+        except KeyError:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                tr("Primero elige un juego sin perfil", "Pick a game without a profile first"),
+            ) from None
 
     @app.delete("/api/games/{game_id}", dependencies=auth)
     async def forget_game(game_id: str) -> dict[str, bool]:
@@ -926,7 +938,8 @@ def create_app(
     def _profile_id() -> str:
         if daemon.c.profile is None:
             raise HTTPException(status.HTTP_409_CONFLICT, tr("No hay ningún perfil activo", "No profile is active"))
-        return daemon.c.profile.profile.id
+        # La memoria es de cada juego: con un juego sin perfil, su id; con perfil, el del perfil.
+        return daemon.config.data_key()
 
     @app.get("/api/memory", dependencies=auth)
     async def memory_info() -> dict[str, Any]:

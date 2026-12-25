@@ -98,6 +98,45 @@ class KnowledgeService:
                 self.enqueue(source.id)
         self._scheduler = asyncio.create_task(self._schedule(), name="knowledge-refresh")
 
+    def stored(self, key: str) -> int:
+        """Cuántas fuentes añadidas por el jugador hay guardadas bajo otra clave, sin dejarla abierta."""
+        path = self._root / f"{key}.sqlite"
+        if key == self.key or not path.is_file():
+            return 0
+        store = KnowledgeStore(path)
+        try:
+            return sum(1 for source in store.sources() if source.origin != "profile")
+        finally:
+            store.close()
+
+    async def adopt(self, old: str) -> bool:
+        """Trae a la clave abierta el conocimiento guardado bajo `old`: el índice entero y sus ficheros.
+
+        Solo si aquí aún no hay nada que perder (ninguna fuente del jugador); si lo hay, no toca nada y devuelve False.
+        """
+        loaded, key, store = self.profile, self.key, self.store
+        source = self._root / f"{old}.sqlite"
+        if loaded is None or store is None or key == old or not source.is_file():
+            return False
+        if any(s.origin != "profile" for s in store.sources()):
+            return False
+        await self.close()
+        target = self._root / f"{key}.sqlite"
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            target.with_name(target.name + suffix).unlink(missing_ok=True)
+            part = source.with_name(source.name + suffix)
+            if part.exists():
+                part.replace(target.with_name(target.name + suffix))
+        files, mine = self._root / "files" / old, self._root / "files" / key
+        if files.is_dir():
+            mine.mkdir(parents=True, exist_ok=True)
+            for item in files.iterdir():
+                item.replace(mine / item.name)
+            with contextlib.suppress(OSError):
+                files.rmdir()
+        await self.open(loaded, key)
+        return True
+
     async def close(self) -> None:
         for task in (self._worker, self._scheduler):
             if task is not None:

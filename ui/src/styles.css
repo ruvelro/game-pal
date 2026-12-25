@@ -1475,3 +1475,18 @@ details.notice > summary {
   color: var(--muted);
   font-size: 0.9rem;
 }
+
+.games-adopt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.games-adopt > span {
+  flex: 1;
+  min-width: 220px;
+}

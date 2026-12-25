@@ -327,6 +327,10 @@ def test_next_game_respects_the_player(profiles: dict[str, LoadedProfile]) -> No
     assert next_game(manual, profiles["generic"], profiles, [GAME], GAME.pid, library) is None
     chosen = AppConfig(window_title="Otra ventana")
     assert next_game(chosen, profiles["generic"], profiles, [GAME], GAME.pid, library) is None
+    # Si el juego del perfil en uso está abierto, se queda aunque haya otro con perfil.
+    hades = WindowInfo(id=3, title="Hades II", process="Hades2.exe", pid=5, width=1920, height=1080)
+    in_hades = AppConfig(profile="hades-2")
+    assert next_game(in_hades, profiles["hades-2"], profiles, [hades, STARDEW], hades.pid, None) is None
 
 
 def test_each_game_remembers_its_language() -> None:
@@ -508,6 +512,7 @@ def test_two_games_without_profile_do_not_share_what_they_know(
     assert chosen.json() == {"key": "game-balatro"}
     assert daemon.knowledge.key == "game-balatro"
     assert client.get("/api/knowledge", headers=AUTH).json()["sources"] == []
+    assert client.get("/api/memory", headers=AUTH).json()["lessons"] == []
     assert daemon.target().processes == ("balatro",)
     data = app_paths.data_dir / "knowledge"
     assert (data / "steam-367520.sqlite").is_file()
@@ -519,6 +524,8 @@ def test_two_games_without_profile_do_not_share_what_they_know(
     daemon.c.backend.foreground = GAME.pid
     assert client.post("/api/setup/autodetect", headers=AUTH).json()["changes"] == ["Juego detectado: Hollow Knight"]
     assert [s["location"] for s in client.get("/api/knowledge", headers=AUTH).json()["sources"]] == ["file:guia.md"]
+    remembered = [x["text"] for x in client.get("/api/memory", headers=AUTH).json()["lessons"]]
+    assert remembered == ["me gusta explorar sin mapa"]
 
     # Elegir cosas que no existen, o nada, se rechaza; olvidar un juego lo quita de los conocidos.
     assert client.post("/api/games/select", headers=AUTH, json={"window": 12345}).status_code == 404
@@ -531,6 +538,63 @@ def test_two_games_without_profile_do_not_share_what_they_know(
     after = load_config(app_paths.config_file)
     assert (after.game, list(after.games)) == (None, ["steam-367520"])
     assert client.delete("/api/games/game-balatro", headers=AUTH).json() == {"removed": False}
+
+
+def _upload(client: TestClient, name: str) -> None:
+    guide = ("# Guía\n\n" + "El Aguijón Onírico se consigue en los Terrenos de Reposo. " * 10).encode()
+    done = client.post("/api/knowledge/upload", headers=AUTH, files=[("files", (name, guide, "text/markdown"))])
+    assert done.status_code == 200, done.text
+
+
+def test_what_was_saved_without_a_game_can_be_brought_to_one(
+    running: tuple[TestClient, Daemon], app_paths: AppPaths
+) -> None:
+    client, daemon = running
+    assert isinstance(daemon.c.backend, FakeBackend)
+    # Antes de que game-pal supiera de juegos: sin ninguno abierto, todo se guarda con el perfil genérico.
+    daemon.c.backend.windows = []
+    assert client.delete("/api/games/steam-367520", headers=AUTH).json() == {"removed": True}
+    assert daemon.knowledge.key == "generic"
+    assert client.post("/api/games/adopt", headers=AUTH).status_code == 409
+    _upload(client, "vieja.md")
+    client.post("/api/memory/lessons", headers=AUTH, json={"text": "juego con mando"})
+    assert client.get("/api/games", headers=AUTH).json()["unassigned"] == {"sources": 0, "sessions": 0, "lessons": 0}
+
+    # Se abre el juego: lo de antes sigue aparte y se ofrece traerlo.
+    daemon.c.backend.windows = [GAME]
+    client.post("/api/setup/autodetect", headers=AUTH)
+    assert daemon.knowledge.key == "steam-367520"
+    assert client.get("/api/knowledge", headers=AUTH).json()["sources"] == []
+    assert client.get("/api/games", headers=AUTH).json()["unassigned"] == {"sources": 1, "sessions": 0, "lessons": 1}
+    assert client.post("/api/games/adopt", headers=AUTH).json() == {"knowledge": True, "knowledge_kept": False}
+    assert [s["location"] for s in client.get("/api/knowledge", headers=AUTH).json()["sources"]] == ["file:vieja.md"]
+    assert [x["text"] for x in client.get("/api/memory", headers=AUTH).json()["lessons"]] == ["juego con mando"]
+    data = app_paths.data_dir / "knowledge"
+    assert (data / "files" / "steam-367520" / "vieja.md").is_file()
+    assert not (data / "generic.sqlite").exists()
+    assert client.get("/api/games", headers=AUTH).json()["unassigned"] == {"sources": 0, "sessions": 0, "lessons": 0}
+
+
+def test_bringing_old_data_never_replaces_what_a_game_already_has(
+    running: tuple[TestClient, Daemon], app_paths: AppPaths
+) -> None:
+    client, daemon = running
+    assert isinstance(daemon.c.backend, FakeBackend)
+    daemon.c.backend.windows = []
+    client.delete("/api/games/steam-367520", headers=AUTH)
+    _upload(client, "vieja.md")
+    client.post("/api/memory/lessons", headers=AUTH, json={"text": "juego con mando"})
+    daemon.c.backend.windows = [GAME]
+    client.post("/api/setup/autodetect", headers=AUTH)
+    _upload(client, "nueva.md")
+    client.post("/api/memory/lessons", headers=AUTH, json={"text": "prefiero el aguijón"})
+    # El juego ya tiene conocimiento propio: el de antes se queda donde estaba; la memoria sí se suma.
+    assert client.post("/api/games/adopt", headers=AUTH).json() == {"knowledge": False, "knowledge_kept": True}
+    assert [s["location"] for s in client.get("/api/knowledge", headers=AUTH).json()["sources"]] == ["file:nueva.md"]
+    lessons = {x["text"] for x in client.get("/api/memory", headers=AUTH).json()["lessons"]}
+    assert lessons == {"juego con mando", "prefiero el aguijón"}
+    assert (app_paths.data_dir / "knowledge" / "generic.sqlite").is_file()
+    assert client.get("/api/games", headers=AUTH).json()["unassigned"] == {"sources": 1, "sessions": 0, "lessons": 0}
 
 
 def test_a_profile_can_be_chosen_from_the_open_games(running: tuple[TestClient, Daemon], app_paths: AppPaths) -> None:

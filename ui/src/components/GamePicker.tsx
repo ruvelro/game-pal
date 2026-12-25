@@ -27,6 +27,7 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
   const [names, setNames] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api
@@ -62,8 +63,15 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
       return api.post("/api/games/select", { window: game.window, name: names[game.window] ?? game.name });
     });
 
+  const adopt = () =>
+    act(async () => {
+      const done = await api.post<{ knowledge: boolean; knowledge_kept: boolean }>("/api/games/adopt");
+      setNote(t(done.knowledge_kept ? "games.adopt.kept" : "games.adopt.done"));
+    });
+
   if (!info) return null;
-  const { active, open, known } = info;
+  const { active, open, known, unassigned } = info;
+  const loose = unassigned.sources + unassigned.sessions + unassigned.lessons;
   return (
     <div className="games">
       <p className="games-active">
@@ -110,6 +118,19 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
           ))}
         </ul>
       )}
+      {loose > 0 && active.game && (
+        <div className="games-adopt">
+          <span className="small">
+            {t("games.adopt.text")
+              .replace("{sources}", String(unassigned.sources))
+              .replace("{memory}", String(unassigned.sessions + unassigned.lessons))}
+          </span>
+          <button disabled={busy} onClick={() => void adopt()}>
+            {t("games.adopt.button").replace("{game}", active.name ?? "")}
+          </button>
+        </div>
+      )}
+      {note && <p className="muted small">{note}</p>}
       {error && (
         <p className="error-text small" role="alert">
           {error}

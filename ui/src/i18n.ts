@@ -513,6 +513,10 @@ const es = {
   "gen.look.auto": "Siempre en los juegos sin pantallas reconocidas; en los demás, si preguntas por lo que se ve",
   "gen.look.always": "Siempre",
   "gen.look.asked": "Solo si preguntas por lo que se ve",
+  "games.adopt.text": "Tengo cosas guardadas de antes, sin saber de qué juego eran: {sources} fuentes de conocimiento y {memory} recuerdos. Si son de este juego, tráelas aquí.",
+  "games.adopt.button": "Son de {game}",
+  "games.adopt.done": "Hecho: ahora son de este juego.",
+  "games.adopt.kept": "He traído la memoria. El conocimiento se queda donde estaba, porque este juego ya tiene fuentes propias.",
 } as const;
 
 export type Key = keyof typeof es;
@@ -1030,6 +1034,10 @@ const en: Record<Key, string> = {
   "gen.look.auto": "Always in games without recognised screens; otherwise, when you ask about what is on screen",
   "gen.look.always": "Always",
   "gen.look.asked": "Only when you ask about what is on screen",
+  "games.adopt.text": "I have things saved from before, without knowing which game they were for: {sources} knowledge sources and {memory} memories. If they belong to this game, bring them here.",
+  "games.adopt.button": "They are from {game}",
+  "games.adopt.done": "Done: they now belong to this game.",
+  "games.adopt.kept": "I brought the memory over. The knowledge stays where it was, because this game already has its own sources.",
 };
 
 const dictionaries = { es, en } as const;

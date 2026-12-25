@@ -10,6 +10,7 @@
 - El modelo recibe el nombre real del juego, y se le pide que diga cuándo no está seguro de un dato en vez de inventarlo.
 - Sin perfil, la captura va con cada pregunta si el modelo ve imágenes (se cambia en Modelos › «Mandar la captura con la pregunta»).
 - En Inicio, en el asistente y en la página Juego: «Tu juego», con los juegos abiertos y cuánto sabe game-pal de cada uno (sin perfil, perfil de datos, reconoce pantallas, lee la partida).
+- Lo que guardaste antes con el perfil genérico (conocimiento y memoria) no se pierde: con un juego sin perfil en uso, «Tu juego» ofrece traerlo a ese juego con un clic. Nunca sustituye el conocimiento que el juego ya tenga.
 - Las instrucciones comunes ya no dan por hecho cultivos ni vecinos: lo que era de Stardew Valley está en su perfil.
 
 ## 0.1.2

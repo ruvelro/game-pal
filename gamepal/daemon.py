@@ -53,7 +53,7 @@ from gamepal.perception.vocabulary import Entry, Vocabulary, VocabularySource, b
 from gamepal.perception.watcher import ScreenWatcher, Target
 from gamepal.permissions import Need, needed
 from gamepal.permissions import state as permission_state
-from gamepal.profiles import LoadedProfile, ProfileError, ProfileStore
+from gamepal.profiles import GENERIC_PROFILE_ID, LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import ImagePart, Message, Provider, ProviderError, create_provider
 from gamepal.providers.hub import ProviderHub, model_for, stays_home
 from gamepal.reference import Reference, Today
@@ -544,6 +544,28 @@ class Daemon:
             return config.model_copy(update={"games": games, "game": None if config.game == game else config.game})
 
         return await self.change(forget)
+
+    def unassigned_data(self) -> dict[str, int]:
+        """Lo guardado sin juego (bajo el perfil genérico) que se podría traer al juego sin perfil en uso."""
+        if self.config.active_game() is None:
+            return {"sources": 0, "sessions": 0, "lessons": 0}
+        return {
+            "sources": self.knowledge.stored(GENERIC_PROFILE_ID),
+            **self.memory.use(lambda s: s.counts(GENERIC_PROFILE_ID)),
+        }
+
+    async def adopt_unassigned(self) -> dict[str, bool]:
+        """Trae al juego en uso el conocimiento y la memoria guardados sin juego. KeyError si no hay juego sin perfil.
+
+        El conocimiento solo se trae si el juego aún no tiene fuentes propias; la memoria se suma siempre.
+        """
+        if self.config.active_game() is None:
+            raise KeyError("sin juego")
+        key = self.config.data_key()
+        had = self.knowledge.stored(GENERIC_PROFILE_ID) > 0
+        knowledge = had and await self.knowledge.adopt(GENERIC_PROFILE_ID)
+        await asyncio.to_thread(self.memory.use, lambda s: s.reassign(GENERIC_PROFILE_ID, key))
+        return {"knowledge": knowledge, "knowledge_kept": had and not knowledge}
 
     async def autodetect(self) -> list[str]:
         changes = [await self.autodetect_game(), await self.autodetect_model(), await self.autodetect_vision()]

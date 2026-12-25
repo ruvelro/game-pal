@@ -523,6 +523,8 @@ export interface GamesInfo {
   active: { key: string; name: string | null; profile: string | null; game: string | null; source: string | null; level: number };
   known: Array<{ id: string; name: string; source: "steam" | "window" | "manual" }>;
   open: OpenGame[];
+  /** Lo guardado antes sin saber de qué juego era; solo cuenta con un juego sin perfil en uso. */
+  unassigned: { sources: number; sessions: number; lessons: number };
 }
 
 export interface WindowSummary {
