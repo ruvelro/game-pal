@@ -157,6 +157,7 @@ def entry_for(installed: InstalledGame, window: WindowInfo, known: GameEntry | N
         store_id=installed.app_id,
         install_dir=str(installed.install_dir),
         game_language=known.game_language if known else None,
+        wikis=known.wikis if known else [],
     )
 
 

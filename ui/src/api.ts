@@ -519,8 +519,33 @@ export interface OpenGame {
   active: boolean;
 }
 
+/** Una wiki del juego, o su artículo en Wikipedia, que se propone al jugador. */
+export interface WikiCandidate {
+  kind: "wiki" | "article";
+  name: string;
+  url: string;
+  language: string;
+  articles: number;
+  host: string;
+}
+
+export interface SaveLocations {
+  page: string | null;
+  url: string | null;
+  paths: Array<{ system: string; path: string }>;
+}
+
 export interface GamesInfo {
-  active: { key: string; name: string | null; profile: string | null; game: string | null; source: string | null; level: number };
+  active: {
+    key: string;
+    name: string | null;
+    profile: string | null;
+    game: string | null;
+    source: string | null;
+    level: number;
+    /** Wikis aceptadas para este juego; `lookup`: si se buscan fichas en ella con la configuración actual. */
+    wikis: Array<{ api: string; name: string; url: string; language: string; lookup: boolean }>;
+  };
   known: Array<{ id: string; name: string; source: "steam" | "window" | "manual" }>;
   open: OpenGame[];
   /** Lo guardado antes sin saber de qué juego era; solo cuenta con un juego sin perfil en uso. */

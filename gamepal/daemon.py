@@ -22,7 +22,7 @@ from gamepal.bus import EventBus
 from gamepal.capture import CaptureBackend, CaptureUnavailableError, create_backend
 from gamepal.capture.base import RGBImage
 from gamepal.checks import KeyedProbe, Probe, real_probe
-from gamepal.config import AppConfig, GameEntry, follow_game_language, load_config, save_config
+from gamepal.config import AppConfig, GameEntry, GameWiki, follow_game_language, load_config, save_config
 from gamepal.events import AnswerUpdate, ConfigChanged, ScreenDetected, ScreenRead, StatusChanged, WindowSeen
 from gamepal.evidence.service import EvidenceService
 from gamepal.games import (
@@ -41,7 +41,10 @@ from gamepal.games import (
 from gamepal.hardware import HardwareInfo, detect
 from gamepal.keystore import SecretStore
 from gamepal.knowledge import KnowledgeService
-from gamepal.knowledge.lookup import WikiLookup, WikiPage
+from gamepal.knowledge.discover import Candidate, SaveLocations, find_wikis, save_locations
+from gamepal.knowledge.fetch import Fetcher
+from gamepal.knowledge.lookup import RATE_PER_HOST, WikiLookup, WikiPage
+from gamepal.knowledge.mediawiki import WikiSite, known_host, locate
 from gamepal.memory import MemoryService
 from gamepal.overlay.process import OverlayProcess
 from gamepal.paths import AppPaths, bundled_profiles_dir
@@ -95,6 +98,9 @@ class Components:
     errors: dict[str, str] = field(default_factory=dict)
 
 
+_NO_GAME = GameEntry(name="-")
+
+
 class Daemon:
     def __init__(
         self,
@@ -108,8 +114,14 @@ class Daemon:
         probe: Probe | None = None,
         permissions: Callable[[set[Need]], object] | None = None,
         library: GameLibrary | None = None,
+        fetcher: Callable[[], Fetcher] | None = None,
     ) -> None:
         self.paths = paths
+        # Con qué se pregunta a las wikis (los tests usan respuestas grabadas).
+        self._fetcher = fetcher or (lambda: Fetcher(rate_per_host=RATE_PER_HOST))
+        # Títulos de las wikis aceptadas para el juego en uso: nombres del juego, para corregir el OCR.
+        self._wiki_titles: list[str] = []
+        self._titles_task: asyncio.Task[None] | None = None
         # Juegos instalados según sus lanzadores, para reconocer los que no tienen perfil. Los tests no miran.
         self.library = library
         # Cómo se piden los permisos del sistema (Grabación de pantalla, teclado, micrófono). Los tests no piden.
@@ -296,6 +308,7 @@ class Daemon:
             await step("el overlay", self.overlay.stop)
         await step("la voz", self.voice.stop)
         await step("el conocimiento", self.knowledge.close)
+        await step("los títulos de la wiki", self._stop_titles)
         if self.wiki is not None:
             await step("la wiki", self.wiki.aclose)
         await step("la evidencia", self.evidence.close)
@@ -520,6 +533,10 @@ class Daemon:
                 entry = GameEntry(name=label, source="window", process=processes, window_title=title)
                 same = next((k for k, v in self.config.games.items() if v.name.casefold() == label.casefold()), None)
                 game = same or new_game_id(label, set(self.config.games))
+                if same is not None:
+                    # Ya se conocía con ese nombre: conserva lo que el jugador le fue dando (idioma, wikis).
+                    old = self.config.games[same]
+                    entry = entry.model_copy(update={"game_language": old.game_language, "wikis": old.wikis})
         else:
             raise KeyError("nada elegido")
 
@@ -544,6 +561,66 @@ class Daemon:
             return config.model_copy(update={"games": games, "game": None if config.game == game else config.game})
 
         return await self.change(forget)
+
+    # Conocimiento de un juego sin perfil -------------------------------------------------------
+
+    def _playing(self) -> tuple[str, GameEntry]:
+        """El juego sin perfil en uso. KeyError si no lo hay: las wikis se aceptan para un juego concreto."""
+        game, entry = self.config.game, self.config.active_game()
+        if game is None or entry is None:
+            raise KeyError("sin juego")
+        return game, entry
+
+    async def discover_wikis(self) -> list[Candidate]:
+        """Busca wikis del juego en uso. Solo cuando el jugador lo pide: el nombre del juego sale del equipo."""
+        _, entry = self._playing()
+        fetcher = self._fetcher()
+        try:
+            return await find_wikis(fetcher, entry.name, entry.game_language or self.config.game_language)
+        finally:
+            await fetcher.aclose()
+
+    async def add_wiki(self, url: str) -> WikiSite:
+        """Acepta una wiki para el juego en uso, a partir de cualquier dirección suya. ValueError si no es una wiki."""
+        game, _ = self._playing()
+        fetcher = self._fetcher()
+        try:
+            site = await locate(fetcher, url)
+        finally:
+            await fetcher.aclose()
+        if site is None:
+            raise ValueError(url)
+        wiki = GameWiki(api=site.api, language=site.language, name=site.name, url=site.url)
+
+        def accept(config: AppConfig) -> AppConfig | None:
+            entry = config.games.get(game)
+            if entry is None or any(w.api == wiki.api for w in entry.wikis):
+                return None
+            return with_game(config, game, entry.model_copy(update={"wikis": [*entry.wikis, wiki][-8:]}))
+
+        await self.change(accept)
+        return site
+
+    async def remove_wiki(self, api: str) -> bool:
+        game, _ = self._playing()
+
+        def drop(config: AppConfig) -> AppConfig | None:
+            entry = config.games.get(game)
+            if entry is None or all(w.api != api for w in entry.wikis):
+                return None
+            kept = [w for w in entry.wikis if w.api != api]
+            return with_game(config, game, entry.model_copy(update={"wikis": kept}))
+
+        return await self.change(drop)
+
+    async def save_locations(self) -> SaveLocations | None:
+        """Dónde guarda la partida el juego en uso, según PCGamingWiki. Solo informa: no se lee ningún guardado."""
+        _, entry = self._playing()
+        fetcher = self._fetcher()
+        try:
+            return await save_locations(fetcher, entry.name, entry.store_id if entry.source == "steam" else None)
+        finally:
+            await fetcher.aclose()
 
     def unassigned_data(self) -> dict[str, int]:
         """Lo guardado sin juego (bajo el perfil genérico) que se podría traer al juego sin perfil en uso."""
@@ -667,12 +744,14 @@ class Daemon:
             self.assistant.forget()  # la conversación era sobre el otro juego
         if profile_changed:
             self._load_profile()
-        if profile_changed or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup:
+        wikis_changed = (config.active_game() or _NO_GAME).wikis != (previous.active_game() or _NO_GAME).wikis
+        if profile_changed or wikis_changed or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup:
             await self._load_reference()
         if game_changed:
             await self.knowledge.open(self.c.profile, config.data_key())
         vocabulary_changed = (
             profile_changed
+            or wikis_changed  # los títulos de una wiki que ya no se usa dejan de ser vocabulario
             or config.game_dirs.get(config.profile) != previous.game_dirs.get(config.profile)
             or config.game_language != previous.game_language
         )
@@ -751,6 +830,7 @@ class Daemon:
 
     async def _load_reference(self) -> None:
         """Tablas de datos exactos y wikis donde buscar fichas, del perfil activo."""
+        await self._stop_titles()
         if self.wiki is not None:
             await self.wiki.aclose()
         self.reference, self.wiki = None, None
@@ -776,11 +856,42 @@ class Daemon:
                     )
                 )
             wikis = []
-        if wikis:
+        # Las que el jugador aceptó para un juego sin perfil. Fuera de los sitios conocidos, solo con «all».
+        game = self.config.active_game()
+        accepted = [(w.language, w.api) for w in (game.wikis if game else []) if self.wiki_lookup_allowed(w.api)]
+        if wikis or accepted:
             try:
-                self.wiki = WikiLookup(wikis)
+                self.wiki = WikiLookup([*wikis, *accepted], fetcher=self._fetcher(), search=bool(accepted))
             except ValueError as exc:
-                log.warning("Wiki del perfil no válida: %s", exc)
+                log.warning("Wiki no válida: %s", exc)
+        if accepted and self.wiki is not None:
+            self._titles_task = asyncio.create_task(self._learn_titles(self.wiki), name="wiki-titles")
+
+    def wiki_lookup_allowed(self, api: str) -> bool:
+        """Si se pueden buscar fichas al momento en una wiki aceptada para un juego."""
+        allowed = self.config.knowledge.wiki_lookup
+        return allowed == "all" or (allowed == "bundled" and known_host(api))
+
+    async def _stop_titles(self) -> None:
+        task, self._titles_task = self._titles_task, None
+        self._wiki_titles = []
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    async def _learn_titles(self, wiki: WikiLookup) -> None:
+        """Los títulos de la wiki aceptada pasan al vocabulario: son los nombres de las cosas del juego."""
+        try:
+            titles = await wiki.titles(self.config.game_language)
+        except Exception:
+            log.exception("No se pudieron cargar los títulos de la wiki")
+            return
+        if wiki is not self.wiki or not titles:
+            return
+        self._wiki_titles = titles
+        added = self._add_titles(titles, "wiki", tr("títulos de la wiki", "wiki titles"))
+        log.info("Vocabulario: %d títulos de la wiki del juego", added)
 
     def _today(self) -> Today | None:
         """El día de la partida según el guardado (hecho «day» con estación, día y año)."""
@@ -834,17 +945,21 @@ class Daemon:
     def _add_knowledge_titles(self) -> None:
         """Los títulos de las páginas de las wikis son nombres del juego: ayudan a corregir el OCR."""
         store = self.knowledge.store
-        if store is None:
-            return
-        titles = store.titles()
+        if store is not None:
+            self._add_titles(store.titles(), "knowledge", tr("fuentes de conocimiento", "knowledge sources"))
+        # El vocabulario se rehace al cambiar de idioma o de carpeta: los títulos de la wiki ya cargados se conservan.
+        self._add_titles(self._wiki_titles, "wiki", tr("títulos de la wiki", "wiki titles"))
+
+    def _add_titles(self, titles: list[str], origin: str, label: str) -> int:
+        added = 0
         for title in titles:
             key = normalize(title).replace(" ", "_")
             if key and len(title) <= 60:
                 self.c.vocabulary.add(Entry(key, "knowledge", {"*": title}))
-        if titles:
-            self.c.vocabulary.sources.append(
-                VocabularySource("knowledge", tr("fuentes de conocimiento", "knowledge sources"), len(titles))
-            )
+                added += 1
+        if added:
+            self.c.vocabulary.sources.append(VocabularySource("knowledge", label, added))
+        return added
 
     async def _create_ocr(self) -> None:
         self.bus.publish(

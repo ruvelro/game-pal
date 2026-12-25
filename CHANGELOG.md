@@ -13,6 +13,16 @@
 - Lo que guardaste antes con el perfil genérico (conocimiento y memoria) no se pierde: con un juego sin perfil en uso, «Tu juego» ofrece traerlo a ese juego con un clic. Nunca sustituye el conocimiento que el juego ya tenga.
 - Las instrucciones comunes ya no dan por hecho cultivos ni vecinos: lo que era de Stardew Valley está en su perfil.
 
+### Saber de cualquier juego (M9)
+
+- Con un juego sin perfil, «Qué sé de este juego» (página Juego) busca sus wikis por el nombre en Fandom y wiki.gg, y su artículo en Wikipedia, y te las propone. Nada se busca ni se usa hasta que lo pides y lo aceptas.
+- En la wiki aceptada game-pal busca al momento la ficha de lo que ves o preguntas y la cita en la respuesta. Si el nombre no es el título de una página, usa el buscador de la propia wiki.
+- Los títulos de la wiki aceptada pasan al vocabulario del juego, para corregir lo que lee de la pantalla.
+- Puedes añadir cualquier otra wiki pegando una dirección suya: game-pal encuentra su API. Fuera de Fandom, wiki.gg y Wikipedia, las fichas al momento siguen pidiendo `knowledge.wiki_lookup: all`.
+- Los enlaces a las fichas salen bien en cualquier wiki, no solo en las que cuelgan las páginas de la raíz.
+- «¿Dónde guarda la partida?» consulta PCGamingWiki y te enseña las rutas. Es solo informativo: game-pal no lee esos guardados.
+- La comprobación del juego ya no llama «perfil» a un juego que no lo tiene.
+
 ## 0.1.2
 
 Arreglos de una auditoría completa del proyecto.

@@ -277,6 +277,15 @@ CONFIG_VERSION = 2
 GAME_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{1,62}$"
 
 
+class GameWiki(_Model):
+    """Una wiki que el jugador aceptó para un juego: en ella se buscan las fichas de lo que se ve o se pregunta."""
+
+    api: str = Field(pattern=r"^https://[^\s?#]+/api\.php$", max_length=300)
+    language: str = Field(default="en", min_length=2, max_length=8)
+    name: str = Field(default="", max_length=80)
+    url: str = Field(default="", max_length=300)
+
+
 class GameEntry(_Model):
     """Un juego que game-pal conoce sin que tenga perfil: cómo se llama y cómo encontrar su ventana."""
 
@@ -289,6 +298,8 @@ class GameEntry(_Model):
     install_dir: str | None = None
     # Idioma en que está este juego; vacío: el general.
     game_language: str | None = None
+    # Wikis aceptadas por el jugador para este juego.
+    wikis: list[GameWiki] = Field(default_factory=list, max_length=8)
 
 
 class AppConfig(_Model):

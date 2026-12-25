@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type GamesInfo, type OpenGame } from "../api";
 import { t, type Key } from "../i18n";
+import { GameWikis } from "./GameWikis";
 
 const KIND: Record<OpenGame["kind"], Key> = {
   profile: "games.kind.profile",
@@ -135,6 +136,12 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
         <p className="error-text small" role="alert">
           {error}
         </p>
+      )}
+      {manage && active.game && (
+        <details className="games-known" open>
+          <summary>{t("wikis.title")}</summary>
+          <GameWikis active={active} onChanged={async () => load()} />
+        </details>
       )}
       {manage && known.length > 0 && (
         <details className="games-known">
