@@ -17,14 +17,27 @@ import numpy as np
 from gamepal import privacy
 from gamepal.activity import ActivityStore
 from gamepal.assistant import Assistant
-from gamepal.autodetect import choose_local_model, game_is_open, model_sees, next_profile
+from gamepal.autodetect import choose_local_model, model_sees
 from gamepal.bus import EventBus
 from gamepal.capture import CaptureBackend, CaptureUnavailableError, create_backend
 from gamepal.capture.base import RGBImage
 from gamepal.checks import KeyedProbe, Probe, real_probe
-from gamepal.config import AppConfig, load_config, save_config
+from gamepal.config import AppConfig, GameEntry, follow_game_language, load_config, save_config
 from gamepal.events import AnswerUpdate, ConfigChanged, ScreenDetected, ScreenRead, StatusChanged, WindowSeen
 from gamepal.evidence.service import EvidenceService
+from gamepal.games import (
+    GameLibrary,
+    OpenGame,
+    capture_target,
+    clean_name,
+    entry_for,
+    game_name,
+    new_game_id,
+    next_game,
+    open_games,
+    window_identity,
+    with_game,
+)
 from gamepal.hardware import HardwareInfo, detect
 from gamepal.keystore import SecretStore
 from gamepal.knowledge import KnowledgeService
@@ -40,7 +53,7 @@ from gamepal.perception.vocabulary import Entry, Vocabulary, VocabularySource, b
 from gamepal.perception.watcher import ScreenWatcher, Target
 from gamepal.permissions import Need, needed
 from gamepal.permissions import state as permission_state
-from gamepal.profiles import LoadedProfile, ProfileError, ProfileStore
+from gamepal.profiles import GENERIC_PROFILE_ID, LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import ImagePart, Message, Provider, ProviderError, create_provider
 from gamepal.providers.hub import ProviderHub, model_for, stays_home
 from gamepal.reference import Reference, Today
@@ -94,8 +107,11 @@ class Daemon:
         hardware: Callable[[], HardwareInfo] = detect,
         probe: Probe | None = None,
         permissions: Callable[[set[Need]], object] | None = None,
+        library: GameLibrary | None = None,
     ) -> None:
         self.paths = paths
+        # Juegos instalados según sus lanzadores, para reconocer los que no tienen perfil. Los tests no miran.
+        self.library = library
         # Cómo se piden los permisos del sistema (Grabación de pantalla, teclado, micrófono). Los tests no piden.
         self._permissions = permissions
         self._asked: set[Need] = set()
@@ -164,6 +180,8 @@ class Daemon:
             lookup=self._lookup,
             vision=lambda: self.hub.route("vision") if self.vision_enabled() else None,
             frame=self._latest_image,
+            game=lambda: game_name(self.config, self.c.profile),
+            look_always=self._look_always,
         )
         self._assistant_task: asyncio.Task[None] | None = None
         self.voice = VoiceService(
@@ -175,7 +193,7 @@ class Daemon:
         self.overlay: OverlayProcess | None = None
         self._voice_started = False
         self._warming: asyncio.Task[None] | None = None
-        # Juego ya anunciado en esta sesión (id del perfil).
+        # Juego ya anunciado en esta sesión (perfil o juego sin perfil).
         self._announced: str | None = None
         self._vision_checked: tuple[str, str] | None = None
         # Si los atajos pudieron escuchar el teclado al arrancar la voz (en macOS hace falta un permiso).
@@ -201,6 +219,14 @@ class Daemon:
             return False
         # Una captura de pantalla solo sale del equipo si el jugador lo ha permitido.
         return stays_home(self.config, route.provider) or self.config.cloud.allow_images
+
+    def _look_always(self) -> bool:
+        """Si la captura acompaña a todas las preguntas, no solo a las que hablan de lo que se ve."""
+        mode = self.config.generation.look
+        if mode != "auto":
+            return mode == "always"
+        # Sin pantallas declaradas, la captura es lo único que dice qué está pasando en el juego.
+        return self.c.profile is None or not self.c.profile.profile.screens
 
     def _state_context(self) -> str:
         return "\n\n".join(part for part in (self.evidence.ledger.prompt(), self.memory.context()) if part)
@@ -299,9 +325,10 @@ class Daemon:
     def _announce_game(self, window: WindowSeen) -> None:
         """La primera vez que ve el juego, lo dice sobre él: así se sabe que lo ha reconocido y cómo preguntar."""
         loaded = self.c.profile
-        if loaded is None or self._announced == loaded.profile.id:
+        key = self.config.data_key()
+        if loaded is None or self._announced == key:
             return
-        self._announced = loaded.profile.id
+        self._announced = key
         voice, overlay = self.config.voice, self.config.output.overlay
         # Lo dice el asistente: va en el idioma de las respuestas, como sus consejos.
         spanish = self.config.output_language == "es"
@@ -315,8 +342,9 @@ class Daemon:
             how = f" Para preguntarme, {' o '.join(ways)}." if ways else ""
         else:
             how = f" To ask me, {' or '.join(ways)}." if ways else ""
-        if loaded.profile.id == "generic":
-            label = window.title or window.process or ("el juego" if spanish else "the game")
+        name = game_name(self.config, loaded)
+        if self.config.active_game() is not None or name is None:
+            label = name or window.title or window.process or ("el juego" if spanish else "the game")
             text = (
                 f"Estoy mirando «{label}». No tengo un perfil para este juego, pero leo la pantalla.{how}"
                 if spanish
@@ -326,10 +354,10 @@ class Daemon:
             text = f"He reconocido {loaded.profile.name}.{how}"
         else:
             text = f"I recognised {loaded.profile.name}.{how}"
-        log.info("Juego reconocido: %s", loaded.profile.name)
+        log.info("Juego reconocido: %s", name or loaded.profile.name)
         self.bus.publish(
             AnswerUpdate(
-                id=f"game-{loaded.profile.id}", kind="proactive", title="game-pal", text=text, done=True,
+                id=f"game-{key}", kind="proactive", title="game-pal", text=text, done=True,
                 outputs=["overlay", "text"],
             )
         )  # fmt: skip
@@ -421,29 +449,123 @@ class Daemon:
         )
 
     async def autodetect_game(self) -> str | None:
-        """Si el juego abierto tiene perfil y no es el activo, cambia a ese perfil."""
+        """Si el juego abierto no es el activo, cambia a él: a su perfil o, si no tiene, al juego sin perfil."""
         backend, config = self.c.backend, self.config
         if backend is None or not config.auto_detect_game or config.window_title:
             return None
         windows = await asyncio.to_thread(backend.list_windows)
         foreground = await asyncio.to_thread(backend.foreground_pid)
-        if self.c.profile is not None and game_is_open(self.c.profile, windows, foreground):
-            return None
         profiles, _ = await asyncio.to_thread(self.profiles.discover)
-        target = next_profile(config, self.c.profile, profiles, windows, foreground)
+        current, library = self.c.profile, self.library
+        target = await asyncio.to_thread(next_game, config, current, profiles, windows, foreground, library)
         if target is None:
             return None
 
-        def switch(current: AppConfig) -> AppConfig | None:
-            if not current.auto_detect_game or current.window_title or current.profile != config.profile:
-                return None  # el jugador eligió perfil o ventana mientras se miraban las ventanas
-            return current.model_copy(update={"profile": target})
+        def switch(now: AppConfig) -> AppConfig | None:
+            if not now.auto_detect_game or now.window_title or now.data_key() != config.data_key():
+                return None  # el jugador eligió juego o ventana mientras se miraban las ventanas
+            if target.game is None:
+                return now.model_copy(update={"profile": target.profile})
+            return with_game(now, target.game, target.entry)
 
         if not await self.change(switch):
             return None
-        return self._note(
-            tr(f"Juego detectado: {profiles[target].profile.name}", f"Game detected: {profiles[target].profile.name}")
-        )
+        if config.data_key() == self.config.data_key() and target.game is not None:
+            return None  # solo se ha aprendido otra ventana del mismo juego
+        return self._note(tr(f"Juego detectado: {target.name}", f"Game detected: {target.name}"))
+
+    async def open_games(self) -> list[OpenGame]:
+        """Los juegos abiertos ahora: los reconocidos y, si la hay, la ventana que se propone como juego."""
+        backend = self.c.backend
+        if backend is None:
+            return []
+        windows = await asyncio.to_thread(backend.list_windows)
+        foreground = await asyncio.to_thread(backend.foreground_pid)
+        profiles, _ = await asyncio.to_thread(self.profiles.discover)
+        return await asyncio.to_thread(open_games, self.config, profiles, windows, foreground, self.library)
+
+    async def select_game(
+        self, *, profile: str | None = None, game: str | None = None, window: int | None = None, name: str = ""
+    ) -> str:
+        """El jugador dice a qué juega: un perfil, un juego ya conocido o una ventana abierta (con su nombre).
+
+        Devuelve bajo qué clave quedan sus datos. KeyError si lo elegido ya no existe.
+        """
+        entry: GameEntry | None = None
+        if profile is not None:
+            profiles, _ = await asyncio.to_thread(self.profiles.discover)
+            if profile not in profiles:
+                raise KeyError(profile)
+        elif game is not None:
+            if game not in self.config.games:
+                raise KeyError(game)
+        elif window is not None:
+            backend = self.c.backend
+            windows = await asyncio.to_thread(backend.list_windows) if backend is not None else []
+            seen = next((w for w in windows if w.id == window), None)
+            if seen is None:
+                raise KeyError(window)
+            installed = await asyncio.to_thread(self.library.identify, seen) if self.library is not None else None
+            given = clean_name(name)
+            if installed is not None:
+                game = installed.id
+                entry = entry_for(installed, seen, self.config.games.get(game))
+                if given:
+                    entry = entry.model_copy(update={"name": given})
+            else:
+                label = given or clean_name(seen.title) or clean_name(seen.process_stem)
+                if not label:
+                    raise KeyError(window)
+                processes, title = window_identity(seen)
+                entry = GameEntry(name=label, source="window", process=processes, window_title=title)
+                same = next((k for k, v in self.config.games.items() if v.name.casefold() == label.casefold()), None)
+                game = same or new_game_id(label, set(self.config.games))
+        else:
+            raise KeyError("nada elegido")
+
+        def choose(config: AppConfig) -> AppConfig | None:
+            if profile is not None:
+                return config.model_copy(update={"profile": profile, "window_title": None})
+            assert game is not None
+            if entry is None and game not in config.games:
+                return None
+            return with_game(config, game, entry).model_copy(update={"window_title": None})
+
+        await self.change(choose)
+        return self.config.data_key()
+
+    async def forget_game(self, game: str) -> bool:
+        """Quita un juego sin perfil de los conocidos. Su conocimiento y su memoria se borran en sus páginas."""
+
+        def forget(config: AppConfig) -> AppConfig | None:
+            if game not in config.games:
+                return None
+            games = {k: v for k, v in config.games.items() if k != game}
+            return config.model_copy(update={"games": games, "game": None if config.game == game else config.game})
+
+        return await self.change(forget)
+
+    def unassigned_data(self) -> dict[str, int]:
+        """Lo guardado sin juego (bajo el perfil genérico) que se podría traer al juego sin perfil en uso."""
+        if self.config.active_game() is None:
+            return {"sources": 0, "sessions": 0, "lessons": 0}
+        return {
+            "sources": self.knowledge.stored(GENERIC_PROFILE_ID),
+            **self.memory.use(lambda s: s.counts(GENERIC_PROFILE_ID)),
+        }
+
+    async def adopt_unassigned(self) -> dict[str, bool]:
+        """Trae al juego en uso el conocimiento y la memoria guardados sin juego. KeyError si no hay juego sin perfil.
+
+        El conocimiento solo se trae si el juego aún no tiene fuentes propias; la memoria se suma siempre.
+        """
+        if self.config.active_game() is None:
+            raise KeyError("sin juego")
+        key = self.config.data_key()
+        had = self.knowledge.stored(GENERIC_PROFILE_ID) > 0
+        knowledge = had and await self.knowledge.adopt(GENERIC_PROFILE_ID)
+        await asyncio.to_thread(self.memory.use, lambda s: s.reassign(GENERIC_PROFILE_ID, key))
+        return {"knowledge": knowledge, "knowledge_kept": had and not knowledge}
 
     async def autodetect(self) -> list[str]:
         changes = [await self.autodetect_game(), await self.autodetect_model(), await self.autodetect_vision()]
@@ -529,6 +651,7 @@ class Daemon:
 
     async def _apply(self, config: AppConfig, persist: bool, origin: Literal["gui", "daemon"]) -> None:
         previous = self.config
+        config = follow_game_language(config, previous)
         self.config = config
         privacy.log_content(config.memory.log_conversations or log.isEnabledFor(logging.DEBUG))
         if persist:
@@ -538,14 +661,16 @@ class Daemon:
         first = self.c.backend is None and "capture" not in self.c.errors
 
         profile_changed = first or config.profile != previous.profile or self.c.profile is None
+        # Otro juego, tenga perfil o no: su conocimiento, su memoria y su ventana son otros.
+        game_changed = profile_changed or config.data_key() != previous.data_key()
+        if game_changed and not first:
+            self.assistant.forget()  # la conversación era sobre el otro juego
         if profile_changed:
-            if not first:
-                self.assistant.forget()  # la conversación era sobre el otro juego
             self._load_profile()
         if profile_changed or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup:
             await self._load_reference()
-        if profile_changed:
-            await self.knowledge.open(self.c.profile)
+        if game_changed:
+            await self.knowledge.open(self.c.profile, config.data_key())
         vocabulary_changed = (
             profile_changed
             or config.game_dirs.get(config.profile) != previous.game_dirs.get(config.profile)
@@ -553,14 +678,10 @@ class Daemon:
         )
         if vocabulary_changed:
             await self._load_vocabulary()
-        if (
-            profile_changed
-            or config.save_dirs != previous.save_dirs
-            or config.trusted_plugins != previous.trusted_plugins
-        ):
+        if game_changed or config.save_dirs != previous.save_dirs or config.trusted_plugins != previous.trusted_plugins:
             await self.evidence.open(self.c.profile)
-        if profile_changed or config.memory.enabled != previous.memory.enabled:
-            await self.memory.open(self.c.profile.profile.id if self.c.profile else None)
+        if game_changed or config.memory.enabled != previous.memory.enabled:
+            await self.memory.open(config.data_key() if self.c.profile else None)
         ocr_changed = first or config.ocr != previous.ocr or config.game_language != previous.game_language
         if ocr_changed:
             await self._create_ocr()
@@ -579,9 +700,10 @@ class Daemon:
         # La GUI guarda sola con cada cambio: la captura solo se reinicia si cambia algo que la afecta.
         watcher_changed = (
             ocr_changed
-            or profile_changed
+            or game_changed
             or config.capture != previous.capture
             or config.window_title != previous.window_title
+            or capture_target(config, self.c.profile) != capture_target(previous, self.c.profile)
         )
         if watcher_changed:
             await self._restart_watcher()
@@ -789,12 +911,8 @@ class Daemon:
             self.bus.publish(StatusChanged(component="capture", state="error", detail=str(exc)))
 
     def target(self) -> Target:
-        if self.config.window_title:
-            return Target((), self.config.window_title)
-        if self.c.profile is None:
-            return Target((), None)
-        game = self.c.profile.profile.game
-        return Target(tuple(game.process), game.window_title)
+        processes, title = capture_target(self.config, self.c.profile)
+        return Target(tuple(processes), title)
 
     async def _stop_watcher(self) -> None:
         task = self.c.watcher_task

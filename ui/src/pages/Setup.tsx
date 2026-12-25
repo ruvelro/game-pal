@@ -12,6 +12,7 @@ import {
   type WindowSummary,
 } from "../api";
 import { CheckRow, CommandBox, useSetupInfo } from "../components/Checks";
+import { GamePicker } from "../components/GamePicker";
 import { ConnectionTest, ServerKey } from "../components/ConnectionTest";
 import { Downloads as EngineDownloads, useEngine } from "../components/Engine";
 import { Preview } from "../components/Preview";
@@ -91,6 +92,8 @@ function GameStep({
         {capture && capture.state !== "ok" && <CheckRow check={capture} />}
         {game && <CheckRow check={game} />}
       </ul>
+      <GamePicker onChanged={look} />
+      <p className="muted small">{t("setup.game.generic")}</p>
       <div className="two-col tight">
         <Field label={t("game.profile")}>
           <select
@@ -118,7 +121,6 @@ function GameStep({
           </select>
         </Field>
       </div>
-      {config.profile === "generic" && !config.window_title && <p className="muted small">{t("setup.game.generic")}</p>}
       <div>
         <button onClick={() => void look()}>{t("setup.game.refresh")}</button>
       </div>

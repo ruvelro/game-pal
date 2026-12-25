@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, type EvidenceSnapshot, type ProfileInfo, type ProfileSummary, type ProfileTest, type WindowSummary } from "../api";
+import { GamePicker } from "../components/GamePicker";
 import { ScreenData } from "../components/ScreenData";
 import { Card, Field, LoadError, PageHeader, SaveStatus } from "../components/ui";
 import { LANGUAGES, t } from "../i18n";
@@ -117,6 +118,9 @@ export function Game() {
   return (
     <>
       <PageHeader title={t("game.title")} subtitle={t("game.subtitle")} />
+      <Card title={t("games.title")}>
+        <GamePicker onChanged={reload} manage />
+      </Card>
       <Card>
         <Field label={t("game.profile")} hint={selected?.description}>
           <select
