@@ -32,6 +32,7 @@ from gamepal.connection import ConnectionReport, Step, address_failed, check_con
 from gamepal.daemon import Daemon
 from gamepal.events import AnswerUpdate, ChatToggled, SpeechStopped
 from gamepal.explain import explain_error
+from gamepal.games import game_name, support_level
 from gamepal.keystore import CLOUDS, KEYS, SecretStoreError
 from gamepal.knowledge import KnowledgeError
 from gamepal.knowledge.service import MAX_FILE_BYTES as MAX_UPLOAD_BYTES
@@ -196,6 +197,21 @@ class SetupDoneRequest(BaseModel):
     done: bool = True
 
 
+class WikiRequest(BaseModel):
+    """Una wiki para el juego en uso: cualquier dirección suya al aceptarla, la de su API al quitarla."""
+
+    url: str = Field(min_length=12, max_length=300, pattern=r"^https://")
+
+
+class GameRequest(BaseModel):
+    """A qué se juega: un perfil, un juego ya conocido o una ventana abierta, con el nombre que le pone el jugador."""
+
+    profile: str | None = Field(default=None, max_length=64)
+    game: str | None = Field(default=None, max_length=64)
+    window: int | None = None
+    name: str = Field(default="", max_length=80)
+
+
 class ChatRequest(BaseModel):
     open: bool | None = None
 
@@ -302,6 +318,8 @@ def create_app(
             "version": __version__,
             "paused": c.watcher.paused if c.watcher else True,
             "profile": {"id": profile.id, "name": profile.name} if profile else None,
+            # A qué se juega, tenga perfil o no: nombre (vacío si no se sabe) y cuánto sabe game-pal de él (0-3).
+            "game": {"name": game_name(daemon.config, c.profile), "level": support_level(c.profile)},
             "capture_backend": c.backend.name if c.backend else None,
             "ocr_backend": c.ocr.name if c.ocr else None,
             "errors": c.errors,
@@ -431,6 +449,7 @@ def create_app(
                     "name": p.profile.name,
                     "description": p.profile.description,
                     "bundled": p.bundled,
+                    "level": support_level(p),
                     "screens": len(p.profile.screens),
                     "sources": len(p.profile.knowledge.sources),
                 }
@@ -438,6 +457,141 @@ def create_app(
             ],
             "errors": errors,
         }
+
+    @app.get("/api/games", dependencies=auth)
+    async def list_games() -> dict[str, Any]:
+        """A qué se juega, qué juegos sin perfil se conocen y cuáles están abiertos ahora."""
+        config, loaded = daemon.config, daemon.c.profile
+        opened = await daemon.open_games()
+        entry = config.active_game()
+        return {
+            "active": {
+                "key": config.data_key(),
+                "name": game_name(config, loaded),
+                "profile": loaded.profile.id if loaded else None,
+                "game": config.game if entry is not None else None,
+                "source": entry.source if entry is not None else None,
+                "level": support_level(loaded),
+                "wikis": [
+                    {
+                        "api": wiki.api,
+                        "name": wiki.name,
+                        "url": wiki.url,
+                        "language": wiki.language,
+                        "lookup": daemon.wiki_lookup_allowed(wiki.api),
+                    }
+                    for wiki in (entry.wikis if entry is not None else [])
+                ],
+            },
+            "known": [{"id": key, "name": game.name, "source": game.source} for key, game in config.games.items()],
+            "unassigned": await asyncio.to_thread(daemon.unassigned_data),
+            "open": [
+                {
+                    "kind": game.kind,
+                    "name": game.name,
+                    "level": game.level,
+                    "profile": game.profile,
+                    "game": game.game,
+                    "window": game.window.id,
+                    "title": game.window.title,
+                    "process": game.window.process_stem,
+                    "active": (game.profile or game.game) == config.data_key(),
+                }
+                for game in opened
+            ],
+        }
+
+    @app.post("/api/games/select", dependencies=auth)
+    async def select_game(body: GameRequest) -> dict[str, Any]:
+        if sum(value is not None for value in (body.profile, body.game, body.window)) != 1:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                tr("Elige un perfil, un juego o una ventana", "Pick a profile, a game or a window"),
+            )
+        try:
+            key = await daemon.select_game(profile=body.profile, game=body.game, window=body.window, name=body.name)
+        except KeyError:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                tr("Ese juego o esa ventana ya no está: vuelve a mirar", "That game or window is gone: look again"),
+            ) from None
+        return {"key": key}
+
+    def _no_game() -> HTTPException:
+        return HTTPException(
+            status.HTTP_409_CONFLICT, tr("Primero elige un juego sin perfil", "Pick a game without a profile first")
+        )
+
+    @app.post("/api/games/wikis/discover", dependencies=auth)
+    async def discover_wikis() -> dict[str, Any]:
+        """Busca wikis del juego en uso. El nombre del juego llega a los sitios donde se busca: solo con un clic."""
+        try:
+            found = await daemon.discover_wikis()
+        except KeyError:
+            raise _no_game() from None
+        return {
+            "candidates": [
+                {
+                    "kind": c.kind,
+                    "name": c.name,
+                    "url": c.url,
+                    "language": c.language,
+                    "articles": c.articles,
+                    "host": urlsplit(c.url).hostname or "",
+                }
+                for c in found
+            ]
+        }
+
+    @app.post("/api/games/wikis", dependencies=auth)
+    async def add_wiki(body: WikiRequest) -> dict[str, Any]:
+        try:
+            site = await daemon.add_wiki(body.url)
+        except KeyError:
+            raise _no_game() from None
+        except ValueError:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                tr(
+                    "En esa dirección no hay una wiki que game-pal sepa leer (MediaWiki)",
+                    "There is no wiki game-pal can read (MediaWiki) at that address",
+                ),
+            ) from None
+        return {"api": site.api, "name": site.name, "lookup": daemon.wiki_lookup_allowed(site.api)}
+
+    @app.post("/api/games/wikis/remove", dependencies=auth)
+    async def remove_wiki(body: WikiRequest) -> dict[str, bool]:
+        try:
+            return {"removed": await daemon.remove_wiki(body.url)}
+        except KeyError:
+            raise _no_game() from None
+
+    @app.post("/api/games/saves", dependencies=auth)
+    async def game_saves() -> dict[str, Any]:
+        """Dónde guarda la partida el juego en uso, según PCGamingWiki. Solo se enseña: no se lee nada de ahí."""
+        try:
+            found = await daemon.save_locations()
+        except KeyError:
+            raise _no_game() from None
+        if found is None:
+            return {"page": None, "url": None, "paths": []}
+        return {
+            "page": found.page,
+            "url": found.url,
+            "paths": [{"system": system, "path": path} for system, path in found.paths],
+        }
+
+    @app.post("/api/games/adopt", dependencies=auth)
+    async def adopt_unassigned() -> dict[str, bool]:
+        """Trae al juego sin perfil en uso lo que se guardó antes sin saber de qué juego era."""
+        try:
+            return await daemon.adopt_unassigned()
+        except KeyError:
+            raise _no_game() from None
+
+    @app.delete("/api/games/{game_id}", dependencies=auth)
+    async def forget_game(game_id: str) -> dict[str, bool]:
+        return {"removed": await daemon.forget_game(game_id)}
 
     @app.get("/api/profile", dependencies=auth)
     async def profile_info() -> dict[str, Any]:
@@ -861,7 +1015,8 @@ def create_app(
     def _profile_id() -> str:
         if daemon.c.profile is None:
             raise HTTPException(status.HTTP_409_CONFLICT, tr("No hay ningún perfil activo", "No profile is active"))
-        return daemon.c.profile.profile.id
+        # La memoria es de cada juego: con un juego sin perfil, su id; con perfil, el del perfil.
+        return daemon.config.data_key()
 
     @app.get("/api/memory", dependencies=auth)
     async def memory_info() -> dict[str, Any]:

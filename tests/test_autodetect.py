@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from gamepal.autodetect import choose_local_model, detect_game, model_size_b, next_profile, pick_model
+from gamepal.autodetect import choose_local_model, model_size_b, pick_model
 from gamepal.capture import WindowInfo
 from gamepal.checks import Probe
 from gamepal.config import AppConfig, KnowledgeConfig, OcrConfig, OutputConfig, OverlayConfig, load_config, save_config
@@ -80,23 +80,6 @@ async def test_choose_local_model_finds_another_server() -> None:
 def profiles(repo_profiles: Path, tmp_path: Path) -> dict[str, LoadedProfile]:
     found, _ = ProfileStore(repo_profiles, tmp_path).discover()
     return found
-
-
-def test_detects_the_open_game(profiles: dict[str, LoadedProfile]) -> None:
-    assert detect_game(profiles, [GAME, STARDEW], GAME.pid) == "stardew-valley"
-    assert detect_game(profiles, [GAME], GAME.pid) is None
-
-
-def test_next_profile_respects_manual_choices(profiles: dict[str, LoadedProfile]) -> None:
-    windows = [GAME, STARDEW]
-    config = AppConfig()
-    assert next_profile(config, profiles["generic"], profiles, windows, None) == "stardew-valley"
-    assert next_profile(config.model_copy(update={"auto_detect_game": False}), None, profiles, windows, None) is None
-    assert next_profile(config.model_copy(update={"window_title": "Mi Juego"}), None, profiles, windows, None) is None
-    # Si el juego del perfil activo está abierto, se queda.
-    hades = WindowInfo(id=3, title="Hades II", process="Hades2.exe", pid=5, width=1920, height=1080)
-    in_hades = config.model_copy(update={"profile": "hades-2"})
-    assert next_profile(in_hades, profiles["hades-2"], profiles, [hades, STARDEW], hades.pid) is None
 
 
 @pytest.fixture

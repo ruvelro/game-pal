@@ -1,5 +1,28 @@
 # Cambios
 
+## Sin publicar
+
+### Cualquier juego, sin perfil (M8)
+
+- game-pal sabe a qué juegas aunque no tenga un perfil para ese juego: reconoce por su nombre los juegos instalados con Steam en Windows, macOS y Linux (también con Proton, Flatpak y Snap) sin que elijas nada.
+- Un juego que no viene de Steam se propone cuando su ventana está delante: le pones nombre, lo confirmas con un clic y la próxima vez lo reconoce solo. Una ventana nunca se captura por parecer un juego.
+- Cada juego sin perfil guarda su ventana, su idioma, su conocimiento y su memoria: lo que aprende de uno no aparece en otro.
+- El modelo recibe el nombre real del juego, y se le pide que diga cuándo no está seguro de un dato en vez de inventarlo.
+- Sin perfil, la captura va con cada pregunta si el modelo ve imágenes (se cambia en Modelos › «Mandar la captura con la pregunta»).
+- En Inicio, en el asistente y en la página Juego: «Tu juego», con los juegos abiertos y cuánto sabe game-pal de cada uno (sin perfil, perfil de datos, reconoce pantallas, lee la partida).
+- Lo que guardaste antes con el perfil genérico (conocimiento y memoria) no se pierde: con un juego sin perfil en uso, «Tu juego» ofrece traerlo a ese juego con un clic. Nunca sustituye el conocimiento que el juego ya tenga.
+- Las instrucciones comunes ya no dan por hecho cultivos ni vecinos: lo que era de Stardew Valley está en su perfil.
+
+### Saber de cualquier juego (M9)
+
+- Con un juego sin perfil, «Qué sé de este juego» (página Juego) busca sus wikis por el nombre en Fandom y wiki.gg, y su artículo en Wikipedia, y te las propone. Nada se busca ni se usa hasta que lo pides y lo aceptas.
+- En la wiki aceptada game-pal busca al momento la ficha de lo que ves o preguntas y la cita en la respuesta. Si el nombre no es el título de una página, usa el buscador de la propia wiki.
+- Los títulos de la wiki aceptada pasan al vocabulario del juego, para corregir lo que lee de la pantalla.
+- Puedes añadir cualquier otra wiki pegando una dirección suya: game-pal encuentra su API. Fuera de Fandom, wiki.gg y Wikipedia, las fichas al momento siguen pidiendo `knowledge.wiki_lookup: all`.
+- Los enlaces a las fichas salen bien en cualquier wiki, no solo en las que cuelgan las páginas de la raíz.
+- «¿Dónde guarda la partida?» consulta PCGamingWiki y te enseña las rutas. Es solo informativo: game-pal no lee esos guardados.
+- La comprobación del juego ya no llama «perfil» a un juego que no lo tiene.
+
 ## 0.1.2
 
 Arreglos de una auditoría completa del proyecto.
