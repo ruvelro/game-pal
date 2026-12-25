@@ -44,8 +44,14 @@ name: Mi Juego
 game:
   process: [MiJuego]    # nombre del ejecutable, sin ruta ni extensión
   window_title: Mi Juego
+  ids:
+    steam: [123456]     # opcional: su id en la tienda (también gog y epic)
 screens: []
 ```
+
+Con `game.ids`, game-pal reconoce el juego en la biblioteca del lanzador aunque el ejecutable o el nombre de la tienda no coincidan con los del perfil.
+
+Si publicas un perfil que aún no has probado jugando (hecho con capturas o datos de ejemplo), dilo con `verified: false`: game-pal lo avisa donde se elige el juego.
 
 Con esto game-pal ya encuentra la ventana, lee el texto y puede contestar preguntas. Las pantallas son lo que le permite entender qué está pasando.
 
@@ -162,7 +168,36 @@ Las pantallas pueden decir qué significan sus listas para el estado de la parti
     # evidence: owned   # inventarios o listas de lo que ya se tiene
 ```
 
-Con `offered`, si el jugador dice «he cogido X» y X es una de las opciones, game-pal lo apunta como elección suya.
+Con `offered`, si el jugador dice «he cogido X» y X es una de las opciones, game-pal lo apunta como elección suya. Lo apunta como un objeto (`item`); si tu juego distingue tipos por el id, decláralo:
+
+```yaml
+evidence:
+  offer_kinds:
+    - { match: "Spell$", kind: spell }   # expresión regular sobre el id de lo que se coge
+```
+
+### Cómo se enseña
+
+Cada dato de la partida tiene un tipo (`kind`), el que le ponga tu lector de guardados. game-pal no conoce ninguno de antemano: el perfil dice en qué grupos van, en qué orden y cómo se escribe cada uno. Lo que no declares se enseña igual, al final, con su nombre y su valor.
+
+```yaml
+evidence:
+  state:
+    order: [spell, armor]            # lo que más pesa en una decisión, primero (también para el modelo)
+    groups:
+      - title: { es: Hechizos, en: Spells }
+        kinds: [spell]
+        format:                      # opcional; sin plantilla sale «nombre: valor»
+          es: "{label}[ · nivel {Level>1}]"
+          en: "{label}[ · level {Level>1}]"
+      - title: { es: Fecha, en: Date }
+        kinds: [day]
+        header: true                 # va en la cabecera del panel, no en la lista
+    words:                           # texto de los ids y valores que emite el guardado
+      gold: { es: Oro, en: Gold }
+```
+
+En una plantilla, `{label}` es el nombre del dato, `{subject}` su id, `{value}` su valor y cualquier otro nombre, un detalle del dato (`details`). `{Level>1}` solo sale si pasa de 1, y lo que va entre corchetes se omite si le falta algún dato. Los ids y valores pasan por `words` si tienen texto en el idioma de la interfaz.
 
 ### Leer el guardado
 
@@ -203,7 +238,7 @@ class MiLector:
 
 `gamepal.evidence.formats` trae decodificadores seguros de LZ4 y LuaBins. Hay dos ejemplos completos: el de Hades II lee un formato binario comprimido y el de Stardew Valley lee XML con `defusedxml`, que rechaza entidades y DTD. Si tu juego guarda en XML, usa siempre `defusedxml` y nunca el `xml` de la biblioteca estándar.
 
-Los plugins son código que se ejecuta en el equipo del jugador. Si instalas un perfil de otra persona, game-pal no cargará su plugin hasta que confíes en él desde la página **Juego**, y volverá a preguntar si el fichero cambia. La confianza cubre solo `plugin.py`, que debe valerse por sí mismo (sin importar otros ficheros del perfil), y se ejecuta siempre ese fichero, nunca una versión compilada.
+Los plugins son código que se ejecuta en el equipo del jugador. Si instalas un perfil de otra persona, game-pal no cargará su plugin hasta que confíes en él desde la página **Juego**, y volverá a preguntar si el fichero cambia. La confianza cubre solo `plugin.py`, que debe valerse por sí mismo (sin importar otro código del perfil; sus tablas de datos sí puede leerlas), y se ejecuta siempre ese fichero, nunca una versión compilada.
 
 Con un perfil que no viene con game-pal, las fichas de la wiki declarada en `knowledge.lookup` no se buscan hasta que el jugador pone `knowledge.wiki_lookup: all` en su configuración: esa wiki recibe palabras de la pregunta y de la pantalla. Las expresiones regulares (`pattern`, `id_pattern`) no pueden repetir algo que ya se repite, como `(a+)+`.
 
@@ -220,7 +255,7 @@ Una pantalla puede hacer que el compañero hable sin que se lo pidan:
     outputs: [overlay, voice]    # por dónde sale el aviso
 ```
 
-Hay tareas genéricas listas para usar: `compare_options` (recomendar una opción), `boss_briefing` (consejos ante un jefe), `suggest_keepsake` y `run_summary`. Para una tarea propia, escribe sus instrucciones en un fichero y decláralo con el prefijo `task_`:
+Hay una tarea lista para usar, que sirve en cualquier juego: `compare_options` (recomendar una opción de las que hay en pantalla). Sin tarea, el compañero comenta lo más útil de la pantalla. Las propias de tu juego (consejos ante un jefe, resumen del día…) las escribes tú: sus instrucciones van en un fichero, declarado con el prefijo `task_`:
 
 ```yaml
 prompts:
@@ -250,31 +285,74 @@ Solo se descargan direcciones públicas por HTTPS o HTTP, respetando `robots.txt
 
 ## Datos exactos: que el modelo no se invente cifras
 
-Los modelos pequeños, y más sin pensar antes de responder, se inventan cifras y fallan con las cuentas. Un perfil puede darles hechos que no tienen que recordar ni calcular:
+Los modelos pequeños, y más sin pensar antes de responder, se inventan cifras y fallan con las cuentas. Un perfil puede darles hechos que no tienen que recordar ni calcular, de tres maneras.
+
+### Tablas
 
 ```yaml
 # Tablas YAML con datos del juego. game-pal busca en ellas lo que se pregunta o se ve (en cualquier idioma,
-# singular o plural) y se lo da al modelo, con las fechas ya calculadas.
-reference: [reference/crops.yaml]
+# singular o plural) y le da al modelo las filas que vienen a cuento.
+reference: [reference/weapons.yaml]
+```
 
-# Con el día del guardado, game-pal da hecho cuántos días quedan de estación, qué fiestas hay en ella y
-# cuánto falta para la próxima.
-calendar:
-  seasons: [spring, summer, fall, winter]
-  days_per_season: 28
-  events: reference/festivals.yaml   # festivals: [{names: {es: …, en: …}, season: spring, days: [24]}]
+Una tabla son filas con nombres por idioma y los campos que tú quieras; game-pal no sabe de qué va, así que la propia tabla dice cómo se llama cada campo:
 
+```yaml
+id: weapons
+title: { es: Armas, en: Weapons }
+source: Wiki de Mi Juego            # se cita junto a los datos
+keywords: { es: [arma, armas], en: [weapon] }
+fields:                             # qué campos se enseñan, en este orden y con este nombre
+  damage: { es: daño, en: damage }
+  two_handed: { es: a dos manos, en: two-handed }
+  found: { es: se consigue, en: found }
+entries:
+  - names: { es: Espada de hierro, en: Iron Sword }
+    damage: 12
+    two_handed: false
+    found: { es: en la herrería, en: at the smithy }   # un texto por idioma
+```
+
+Al preguntar por la espada de hierro, el modelo recibe «Espada de hierro (Iron Sword) · daño: 12 · se consigue: en la herrería». Un campo que es `true` se dice con su nombre y uno que es `false` se calla. Sin `fields` se enseñan todos los campos sencillos, con su clave como nombre. Con `keywords`, una pregunta que hable del tema sin nombrar ninguna fila («¿qué armas hay?») trae las primeras.
+
+### Fichas de la wiki
+
+```yaml
 knowledge:
-  # Ficha de lo que se ve o se pregunta, buscada al momento por su nombre exacto (MediaWiki), primero en
-  # la wiki del idioma del juego.
+  # Ficha de lo que se ve o se pregunta, buscada al momento por su nombre (MediaWiki), primero en la wiki
+  # del idioma del juego.
   lookup:
-    - api: https://es.stardewvalleywiki.com/mediawiki/api.php
+    - api: https://es.wiki-de-mi-juego.example/api.php
       language: es
-    - api: https://stardewvalleywiki.com/mediawiki/api.php
+    - api: https://wiki-de-mi-juego.example/api.php
       language: en
 ```
 
-Cada fila de una tabla lleva `names` (por idioma) y los datos. Las de cultivos admiten `seasons`, `growth_days`, `regrow_days`, `growth_days_irrigated`, `trellis`, `sell_price` y `seed` (con `names` y `prices` por tienda). Los precios de `seed.prices` van por tienda, y la tabla dice cómo se llama cada una en `places` (`traveling_cart: {es: carrito ambulante, en: Traveling Cart}`). Con `keywords`, una pregunta que hable del tema («¿qué planto?») trae las filas de la estación en curso aunque no se nombre ninguna; con `events`, las tiendas de un solo día (un festival) dicen si ya pasaron, y la semilla que solo se vendía allí se marca como que ahora no se vende. Si la pregunta no nombra ningún cultivo, solo van los que aún se pueden cosechar.
+### Cuentas propias del juego
+
+Lo que no cabe en una tabla (qué día es y cuánto falta para algo, qué da tiempo a hacer, qué sale más a cuenta) lo hace el plugin del perfil. Declara la clase y escríbela junto al lector de guardados:
+
+```yaml
+grounding: plugin:MisCuentas
+```
+
+```python
+from gamepal.plugins import GroundingContext
+
+
+class MisCuentas:
+    def __init__(self, loaded):
+        """Recibe el perfil cargado: aquí se leen sus tablas (gamepal.reference.read_table)."""
+
+    def ground(self, context: GroundingContext) -> list[str]:
+        """Bloques de texto ya calculados, en context.language, para lo dicho y lo visto (context.text).
+
+        context.facts es el estado de la partida: lo que emitió tu lector de guardados.
+        """
+        return ["<datos_del_juego>Te quedan 3 días para la feria.</datos_del_juego>"]
+```
+
+Cada bloque va entre etiquetas `<datos_del_juego>` (o `<calendario>` si es la fecha): el modelo las trata como datos exactos y no los recalcula. El perfil de Stardew Valley es el ejemplo completo: con el día del guardado da hecho cuántos días quedan de estación, las fiestas y, de cada cultivo, si da tiempo a cosecharlo y cuál deja más. El campo `calendar` del perfil (`seasons`, `days_per_season`, `events`) es para esos plugins: game-pal no hace cuentas con él.
 
 Las tablas de Stardew Valley se generan desde la wiki oficial con `uv run python scripts/stardew_reference.py`: no se escriben a mano.
 

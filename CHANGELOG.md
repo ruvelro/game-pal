@@ -23,6 +23,18 @@
 - «¿Dónde guarda la partida?» consulta PCGamingWiki y te enseña las rutas. Es solo informativo: game-pal no lee esos guardados.
 - La comprobación del juego ya no llama «perfil» a un juego que no lo tiene.
 
+### Un núcleo sin juegos concretos (M10)
+
+- game-pal ya no lleva dentro nada propio de un juego: lo que sabía de los dos incluidos vive ahora en sus perfiles, y una prueba impide que vuelva a entrar.
+- Las cuentas de Stardew Valley (calendario, fiestas, cuándo se cosecha cada cultivo y cuál deja más) las hace el plugin de su perfil. El modelo recibe exactamente los mismos datos que antes.
+- Las tablas de datos exactos sirven para cualquier juego: filas con nombres por idioma y campos que la propia tabla etiqueta (`fields`). Un perfil puede además traer sus propias cuentas con `grounding: plugin:…`.
+- El panel «Estado de la partida» enseña lo que declare cada perfil (`evidence.state`: grupos, orden, plantillas y textos). Un dato que el perfil no agrupa ya no se oculta: sale al final.
+- Los perfiles pueden declarar el id del juego en la tienda (`game.ids`), para reconocerlo en la biblioteca aunque el nombre no coincida.
+- Solo queda una tarea de aviso incluida, que sirve en cualquier juego (`compare_options`); las de un tipo de juego concreto están en el perfil que las usa.
+- Hades II se marca como «sin verificar»: su perfil está hecho con datos de ejemplo y aún no se ha comprobado jugando.
+- Cambia para quien tenga un perfil propio: las tablas de `reference` con campos de cultivos ya no se calculan solas (ahora se enseñan como una tabla cualquiera), y las tareas `boss_briefing`, `suggest_keepsake` y `run_summary` hay que declararlas en el perfil.
+- En el panel de Stardew, el dinero sale sin separador de miles y la pareja en una línea propia.
+
 ## 0.1.2
 
 Arreglos de una auditoría completa del proyecto.

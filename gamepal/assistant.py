@@ -28,7 +28,6 @@ from gamepal.knowledge.store import Hit
 from gamepal.privacy import said
 from gamepal.profiles import GENERIC_PROFILE_ID, LoadedProfile
 from gamepal.providers import AnswerCutShort, ImagePart, Message, Provider, ProviderError
-from gamepal.reference import Reference, Today
 
 log = logging.getLogger(__name__)
 
@@ -54,14 +53,6 @@ TASKS: dict[str, str] = {
         "Hay una elección en pantalla. Recomienda UNA opción por su nombre y explica por qué en una o dos frases "
         "cortas, comparando rareza, números y encaje con lo que el jugador lleva. Si falta información, dilo."
     ),
-    "boss_briefing": (
-        "Empieza un combate contra el jefe que aparece en pantalla. Da dos o tres consejos breves y prácticos "
-        "para sobrevivir y aprovechar sus aperturas. No inventes ataques que no conozcas."
-    ),
-    "suggest_keepsake": (
-        "El jugador está eligiendo recuerdo. Sugiere uno de los visibles y explica en una frase por qué encaja."
-    ),
-    "run_summary": "La partida ha terminado. Felicita en una frase y destaca un dato del resumen visible.",
 }
 # Un juego sin perfil: el modelo solo cuenta con su nombre, con lo que ve y con lo que recuerde de él. El nombre
 # sale de una ventana o de un fichero del lanzador: va entre comillas, como dato.
@@ -205,8 +196,7 @@ class Assistant:
         fast: Callable[[], Provider | None] | None = None,
         fast_model: Callable[[], str | None] | None = None,
         fast_enabled: Callable[[], bool] | None = None,
-        reference: Callable[[], Reference | None] = lambda: None,
-        today: Callable[[], Today | None] = lambda: None,
+        exact: Callable[[str, str], list[str]] = lambda text, language: [],
         lookup: Lookup | None = None,
         vision: Callable[[], Provider | None] = lambda: None,
         frame: Callable[[], RGBImage | None] = lambda: None,
@@ -220,8 +210,7 @@ class Assistant:
         # Modelo que ve imágenes y la última captura del juego: con ellos responde mirando la pantalla.
         self._vision = vision
         self._frame = frame
-        self._reference = reference
-        self._today = today
+        self._exact = exact
         self._lookup = lookup
         self._config = config
         self._provider = provider
@@ -417,21 +406,13 @@ class Assistant:
     async def _grounding(
         self, text: str, screen: ScreenDetected | None, read: ScreenRead | None
     ) -> tuple[str, list[WikiPage]]:
-        """Hechos que el modelo no tiene que recordar ni calcular: calendario, tablas del perfil y fichas."""
+        """Hechos que el modelo no tiene que recordar ni calcular: datos exactos del perfil y fichas."""
         config = self._config()
         language = config.output_language
         lines = sorted(read.lines, key=lambda line: -line.box.height) if read is not None else []
         seen = [line.text for line in lines]
         entities = self._entities(screen)
-        blocks: list[str] = []
-        reference, today = self._reference(), self._today()
-        if reference is not None:
-            calendar = reference.calendar(today, language)
-            if calendar:
-                blocks.append(f"<calendario>\n{calendar}\n</calendario>")
-            tables = reference.render(" \n ".join([text, *entities, *seen]), today, language)
-            if tables:
-                blocks.append(tables)
+        blocks = self._exact(" \n ".join([text, *entities, *seen]), language)
         pages: list[WikiPage] = []
         if self._lookup is not None:
             names = candidates(question_terms(text), seen[:MAX_SCREEN_TITLES], entities)

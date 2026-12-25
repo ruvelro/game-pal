@@ -19,6 +19,15 @@ export function LevelBadge({ level }: { level: number }) {
   );
 }
 
+/** Un perfil hecho sin probarlo con el juego: se dice donde se elige. */
+export function Unverified() {
+  return (
+    <span className="origin o-player" title={t("games.unverified.hint")}>
+      {t("games.unverified")}
+    </span>
+  );
+}
+
 /**
  * A qué se está jugando y qué juegos hay abiertos. Los que game-pal reconoce (por perfil, por Steam o porque ya se
  * confirmaron) se eligen con un clic; una ventana que solo parece un juego se propone, y el jugador le pone nombre.
@@ -79,12 +88,18 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
         {active.name ? (
           <>
             {t("games.playing")} <strong>{active.name}</strong> <LevelBadge level={active.level} />
+            {!active.verified && <> <Unverified /></>}
           </>
         ) : (
           <span className="muted">{t("games.none")}</span>
         )}
       </p>
-      {active.name && <p className="muted small">{t(`games.level.${active.level}.hint` as Key)}</p>}
+      {active.name && (
+        <p className="muted small">
+          {t(`games.level.${active.level}.hint` as Key)}
+          {!active.verified && ` ${t("games.unverified.hint")}`}
+        </p>
+      )}
       {open.length === 0 ? (
         <p className="muted small">{t("games.open.empty")}</p>
       ) : (
@@ -108,6 +123,7 @@ export function GamePicker({ onChanged, manage = false }: { onChanged: () => Pro
                 </span>
               </div>
               {game.kind !== "window" && <LevelBadge level={game.level} />}
+              {!game.verified && <Unverified />}
               {game.active ? (
                 <span className="muted small">{t("games.inuse")}</span>
               ) : (

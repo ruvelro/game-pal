@@ -58,6 +58,8 @@ class OpenGame:
     profile: str | None = None
     game: str | None = None
     installed: InstalledGame | None = None
+    # Un perfil hecho sin probarlo con el juego: se avisa al elegirlo.
+    verified: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +97,7 @@ def support_level(loaded: LoadedProfile | None) -> Level:
     if loaded is None or loaded.profile.id == GENERIC_PROFILE_ID:
         return 0
     profile = loaded.profile
-    if profile.evidence.save_reader or profile.reference:
+    if profile.evidence.save_reader or profile.reference or profile.grounding:
         return 3
     return 2 if profile.screens else 1
 
@@ -166,12 +168,15 @@ def _by_front(windows: list[WindowInfo], foreground: int | None) -> list[WindowI
     return sorted(usable, key=lambda w: (w.pid == foreground, w.area), reverse=True)
 
 
-def _profile_named(profiles: dict[str, LoadedProfile], name: str) -> str | None:
-    wanted = name.casefold()
-    for profile_id, loaded in profiles.items():
-        if profile_id != GENERIC_PROFILE_ID and loaded.profile.name.casefold() == wanted:
+def _profile_for(profiles: dict[str, LoadedProfile], installed: InstalledGame) -> str | None:
+    """El perfil de un juego de la biblioteca: por su id en la tienda y, si el perfil no lo declara, por su nombre."""
+    candidates = {pid: loaded.profile for pid, loaded in profiles.items() if pid != GENERIC_PROFILE_ID}
+    for profile_id, profile in candidates.items():
+        declared = getattr(profile.game.ids, installed.store, None) or []
+        if installed.app_id in {str(value) for value in declared}:
             return profile_id
-    return None
+    wanted = installed.name.casefold()
+    return next((pid for pid, profile in candidates.items() if profile.name.casefold() == wanted), None)
 
 
 def open_games(
@@ -197,7 +202,12 @@ def open_games(
             continue
         window = match_window(windows, list(game.process), game.window_title, foreground)
         if window is not None:
-            add(OpenGame("profile", loaded.profile.name, window, support_level(loaded), profile=profile_id))
+            add(
+                OpenGame(
+                    "profile", loaded.profile.name, window, support_level(loaded),
+                    profile=profile_id, verified=loaded.profile.verified,
+                )
+            )  # fmt: skip
     for game_id, entry in config.games.items():
         processes, title = entry_target(entry)
         window = match_window(windows, processes, title, foreground) if processes or title else None
@@ -210,11 +220,16 @@ def open_games(
             installed = library.identify(window)
             if installed is None:
                 continue
-            named = _profile_named(profiles, installed.name)
+            named = _profile_for(profiles, installed)
             if named is not None:
                 loaded = profiles[named]
                 level = support_level(loaded)
-                add(OpenGame("profile", loaded.profile.name, window, level, profile=named, installed=installed))
+                add(
+                    OpenGame(
+                        "profile", loaded.profile.name, window, level,
+                        profile=named, installed=installed, verified=loaded.profile.verified,
+                    )
+                )  # fmt: skip
             else:
                 add(OpenGame("library", clean_name(installed.name), window, game=installed.id, installed=installed))
     for window in _by_front(windows, foreground):

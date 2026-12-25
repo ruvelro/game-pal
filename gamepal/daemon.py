@@ -56,10 +56,11 @@ from gamepal.perception.vocabulary import Entry, Vocabulary, VocabularySource, b
 from gamepal.perception.watcher import ScreenWatcher, Target
 from gamepal.permissions import Need, needed
 from gamepal.permissions import state as permission_state
+from gamepal.plugins import GroundingContext, GroundingHook, PluginError, UntrustedPluginError, grounding_hook
 from gamepal.profiles import GENERIC_PROFILE_ID, LoadedProfile, ProfileError, ProfileStore
 from gamepal.providers import ImagePart, Message, Provider, ProviderError, create_provider
 from gamepal.providers.hub import ProviderHub, model_for, stays_home
-from gamepal.reference import Reference, Today
+from gamepal.reference import Reference
 from gamepal.runtime.catalog import bundled_catalog
 from gamepal.runtime.service import EngineService
 from gamepal.system import total_memory_gb
@@ -155,8 +156,9 @@ class Daemon:
         )
         self.profiles = ProfileStore(bundled_dir or bundled_profiles_dir(), paths.user_profiles_dir)
         self.c = Components()
-        # Datos exactos del perfil (tablas y calendario) y búsqueda de fichas en su wiki.
+        # Datos exactos del perfil (sus tablas y las cuentas de su plugin) y búsqueda de fichas en su wiki.
         self.reference: Reference | None = None
+        self.grounding: GroundingHook | None = None
         self.wiki: WikiLookup | None = None
         self.last_read: ScreenRead | None = None
         self.current_screen: ScreenDetected | None = None
@@ -187,8 +189,7 @@ class Daemon:
             fast=lambda: self.hub.route("fast"),
             fast_model=lambda: None,
             fast_enabled=self._fast_enabled,
-            reference=lambda: self.reference,
-            today=self._today,
+            exact=self._exact,
             lookup=self._lookup,
             vision=lambda: self.hub.route("vision") if self.vision_enabled() else None,
             frame=self._latest_image,
@@ -745,7 +746,12 @@ class Daemon:
         if profile_changed:
             self._load_profile()
         wikis_changed = (config.active_game() or _NO_GAME).wikis != (previous.active_game() or _NO_GAME).wikis
-        if profile_changed or wikis_changed or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup:
+        if (
+            profile_changed
+            or wikis_changed
+            or config.knowledge.wiki_lookup != previous.knowledge.wiki_lookup
+            or config.trusted_plugins != previous.trusted_plugins  # las cuentas del perfil son código suyo
+        ):
             await self._load_reference()
         if game_changed:
             await self.knowledge.open(self.c.profile, config.data_key())
@@ -833,7 +839,7 @@ class Daemon:
         await self._stop_titles()
         if self.wiki is not None:
             await self.wiki.aclose()
-        self.reference, self.wiki = None, None
+        self.reference, self.grounding, self.wiki = None, None, None
         loaded = self.c.profile
         if loaded is None:
             return
@@ -841,6 +847,12 @@ class Daemon:
             self.reference = await asyncio.to_thread(Reference.from_profile, loaded)
         except (ProfileError, OSError, ValueError) as exc:
             log.warning("No se pudieron cargar los datos del perfil: %s", exc)
+        try:
+            self.grounding = await asyncio.to_thread(grounding_hook, loaded, self.config.trusted_plugins)
+        except UntrustedPluginError:
+            pass  # el aviso de que falta confiar en el plugin lo da el lector de guardados
+        except (PluginError, ProfileError, OSError, ValueError) as exc:
+            log.warning("No se pudieron preparar los datos exactos del perfil: %s", exc)
         wikis = [(wiki.language, str(wiki.api)) for wiki in loaded.profile.knowledge.lookup]
         allowed = self.config.knowledge.wiki_lookup
         if wikis and (allowed == "off" or (allowed == "bundled" and not loaded.bundled)):
@@ -893,15 +905,20 @@ class Daemon:
         added = self._add_titles(titles, "wiki", tr("títulos de la wiki", "wiki titles"))
         log.info("Vocabulario: %d títulos de la wiki del juego", added)
 
-    def _today(self) -> Today | None:
-        """El día de la partida según el guardado (hecho «day» con estación, día y año)."""
-        for fact in self.evidence.ledger.facts():
-            if fact.key == "day":
-                season, day = fact.details.get("season"), fact.details.get("day")
-                if isinstance(season, str) and isinstance(day, int):
-                    year = fact.details.get("year")
-                    return Today(season, day, year if isinstance(year, int) else None)
-        return None
+    def _exact(self, text: str, language: str) -> list[str]:
+        """Bloques con datos exactos para lo dicho y lo visto: filas de las tablas y cuentas del plugin."""
+        blocks: list[str] = []
+        if self.grounding is not None:
+            facts = [fact.to_dict() for fact in self.evidence.ledger.facts()]
+            try:
+                blocks += self.grounding.ground(GroundingContext(text=text, language=language, facts=facts))
+            except Exception:
+                log.exception("Los datos exactos del perfil fallaron")
+        if self.reference is not None:
+            tables = self.reference.render(text, language)
+            if tables:
+                blocks.append(tables)
+        return blocks
 
     async def _lookup(self, names: list[str], language: str) -> list[WikiPage]:
         return await self.wiki.find(names, language) if self.wiki is not None and names else []

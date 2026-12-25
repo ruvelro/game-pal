@@ -24,7 +24,7 @@ _BOILERPLATE = re.compile(
     r"aller à la (navigation|recherche)|zur navigation springen|zur suche springen|edit source|editar código)\s*$",
     re.IGNORECASE,
 )
-# «Parsnip - Stardew Valley Wiki», «Chronos | Hades Wiki | Fandom»: se quita el nombre de la wiki.
+# «Espada - Wiki de Mi Juego», «Jefe final | Mi Juego Wiki | Fandom»: se quita el nombre de la wiki.
 _TITLE_NOISE = re.compile(
     r"\s+[|·–—-]\s+[^|·–—]*\b(fandom|wiki|wikia|fextralife|ign|wikipedia|wikidot)\b.*$", re.IGNORECASE
 )

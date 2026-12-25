@@ -88,6 +88,8 @@ uv run python scripts/stardew_reference.py   # regenera las tablas de profiles/s
 
 Ver «Datos exactos» en [profiles.md](profiles.md).
 
+El núcleo (`gamepal/` y `ui/src/`) no nombra ningún juego: lo propio de cada uno va en su perfil (tablas, cuentas en su plugin, tipos y textos del estado de la partida, tareas de aviso). `tests/test_core_neutral.py` falla si aparece el nombre o el vocabulario de un juego incluido.
+
 ## Calidad
 
 ```bash
@@ -146,7 +148,8 @@ gamepal/
   voice/                 micrófono, detector de voz, Whisper, Piper, frases clave, atajos y mando
   overlay/               proceso del overlay: lógica común y ventana nativa por sistema
   evidence/              decodificadores LZ4 y LuaBins, registro de hechos por rangos y vigilancia del guardado
-  plugins.py             carga de plugins de perfil y confianza por hash
+  plugins.py             carga de plugins de perfil (lector de guardados y cuentas propias) y confianza por hash
+  reference.py           tablas de datos exactos de un perfil, sin saber de qué juego son
   storage.py             apertura de las bases SQLite; una dañada se aparta y se crea otra
   texts.py               textos del servidor en español e inglés según la interfaz que los pide
   memory.py              memoria opcional entre sesiones

@@ -62,7 +62,7 @@ def slugs(name: str) -> list[str]:
     if not words:
         return []
     short = [w for w in re.split(r"[^a-z0-9]+", normalize(_EDITION.sub("", name).replace("'", ""))) if w] or words
-    # Antes de los dos puntos va el nombre de la saga o del juego: «Hades II», «Hollow Knight: Silksong».
+    # Antes de los dos puntos va el nombre de la saga o del juego: «Mi Saga», «Mi Saga: La Secuela».
     head = [w for w in re.split(r"[^a-z0-9]+", normalize(name.split(":")[0].replace("'", ""))) if w] or short
     unnumbered = [w for w in short if not re.fullmatch(r"\d+|[ivx]{1,4}", w)] or short
     initials = "".join(w if w.isdigit() else w[0] for w in short) if len(short) > 2 else ""

@@ -10,7 +10,7 @@ game-pal observa la ventana del juego, reconoce qué pantalla tienes delante y t
 
 Funciona con modelos de IA locales, así que no necesita conexión ni clave de API y nada sale de tu ordenador. Si quieres, puedes conectar OpenAI, Claude u OpenRouter para algunas tareas y combinar local y nube como prefieras.
 
-Cada juego es un **perfil**: una carpeta con unas reglas en YAML y las webs de donde sacar el conocimiento (wikis, guías). Vienen incluidos Hades II y Stardew Valley, y crear uno nuevo no requiere programar.
+Cada juego es un **perfil**: una carpeta con unas reglas en YAML y las webs de donde sacar el conocimiento (wikis, guías). Vienen incluidos Stardew Valley y Hades II (este último, sin verificar aún con el juego), y crear uno nuevo no requiere programar.
 
 ## Características
 

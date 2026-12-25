@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from enum import IntEnum
 from typing import Any
@@ -28,13 +29,6 @@ class Rank(IntEnum):
 
 
 ORIGIN = {Rank.SAVE: "save", Rank.PLAYER: "player", Rank.SEEN: "screen", Rank.OFFERED: "offer"}
-# Orden de presentación: lo que más pesa en una decisión va primero.
-KIND_ORDER = ["weapon", "aspect", "keepsake", "familiar", "boon", "hammer", "item", "room", "stat", "arcana"]
-
-
-def _order(fact: Fact) -> tuple[int, int, str]:
-    kind = KIND_ORDER.index(fact.kind) if fact.kind in KIND_ORDER else len(KIND_ORDER)
-    return kind, fact.rank, fact.key
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +56,9 @@ class Fact:
 
 
 class Ledger:
-    def __init__(self) -> None:
+    def __init__(self, order: list[str] | None = None) -> None:
+        # Orden de presentación que declara el perfil: lo que más pesa en una decisión va primero.
+        self._order = {kind: index for index, kind in enumerate(order or [])}
         self._facts: dict[str, Fact] = {}
         self._offers: list[Fact] = []
         self.run: str | None = None
@@ -77,6 +73,10 @@ class Ledger:
             self._facts = {k: f for k, f in self._facts.items() if f.rank == Rank.SAVE}
             self._offers = []
             self.run = run
+
+    def _sorted(self, facts: Iterable[Fact]) -> list[Fact]:
+        last = len(self._order)
+        return sorted(facts, key=lambda fact: (self._order.get(fact.kind, last), fact.rank, fact.key))
 
     def add(self, fact: Fact) -> bool:
         """Añade un hecho si no contradice uno más fiable. Devuelve si se aceptó."""
@@ -111,13 +111,13 @@ class Ledger:
 
     def facts(self) -> list[Fact]:
         with self._lock:
-            return sorted(self._facts.values(), key=_order)
+            return self._sorted(self._facts.values())
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "run": self.run,
-                "facts": [f.to_dict() for f in sorted(self._facts.values(), key=_order)],
+                "facts": [f.to_dict() for f in self._sorted(self._facts.values())],
                 "offers": [f.to_dict() for f in self._offers],
                 "save": {"at": self.save_at, "path": self.save_path, "summary": self.save_summary},
             }

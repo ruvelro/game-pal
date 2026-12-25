@@ -486,7 +486,7 @@ def test_a_steam_game_without_profile_is_found_by_name(running: tuple[TestClient
     games = client.get("/api/games", headers=AUTH).json()
     assert games["active"] == {
         "key": "steam-367520", "name": "Hollow Knight", "profile": "generic", "game": "steam-367520",
-        "source": "steam", "level": 0, "wikis": [],
+        "source": "steam", "level": 0, "verified": True, "wikis": [],
     }  # fmt: skip
     assert [(g["kind"], g["name"], g["active"]) for g in games["open"]] == [("known", "Hollow Knight", True)]
 

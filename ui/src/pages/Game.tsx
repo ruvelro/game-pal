@@ -130,6 +130,7 @@ export function Game() {
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
+                {p.verified ? "" : ` · ${t("games.unverified")}`}
               </option>
             ))}
           </select>

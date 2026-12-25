@@ -140,10 +140,17 @@ export interface EvidenceFact {
   evidence: string;
 }
 
+/** Cómo enseña el perfil el estado de la partida: grupos, plantillas y textos por idioma. */
+export interface StateView {
+  groups: Array<{ title: Record<string, string>; kinds: string[]; format: Record<string, string>; header: boolean }>;
+  words: Record<string, Record<string, string>>;
+}
+
 export interface EvidenceSnapshot {
   run: string | null;
   facts: EvidenceFact[];
   offers: EvidenceFact[];
+  view?: StateView;
   save: {
     at: number | null;
     path: string | null;
@@ -459,6 +466,7 @@ export interface ProfileSummary {
   name: string;
   description: string;
   bundled: boolean;
+  verified: boolean;
   level: number;
   screens: number;
   sources: number;
@@ -511,6 +519,8 @@ export interface OpenGame {
   kind: "profile" | "library" | "known" | "window";
   name: string;
   level: number;
+  /** Falso si el perfil aún no se ha comprobado jugando. */
+  verified: boolean;
   profile: string | null;
   game: string | null;
   window: number;
@@ -543,6 +553,7 @@ export interface GamesInfo {
     game: string | null;
     source: string | null;
     level: number;
+    verified: boolean;
     /** Wikis aceptadas para este juego; `lookup`: si se buscan fichas en ella con la configuración actual. */
     wikis: Array<{ api: string; name: string; url: string; language: string; lookup: boolean }>;
   };

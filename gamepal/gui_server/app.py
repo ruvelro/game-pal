@@ -449,6 +449,7 @@ def create_app(
                     "name": p.profile.name,
                     "description": p.profile.description,
                     "bundled": p.bundled,
+                    "verified": p.profile.verified,
                     "level": support_level(p),
                     "screens": len(p.profile.screens),
                     "sources": len(p.profile.knowledge.sources),
@@ -472,6 +473,7 @@ def create_app(
                 "game": config.game if entry is not None else None,
                 "source": entry.source if entry is not None else None,
                 "level": support_level(loaded),
+                "verified": loaded.profile.verified if loaded else True,
                 "wikis": [
                     {
                         "api": wiki.api,
@@ -490,6 +492,7 @@ def create_app(
                     "kind": game.kind,
                     "name": game.name,
                     "level": game.level,
+                    "verified": game.verified,
                     "profile": game.profile,
                     "game": game.game,
                     "window": game.window.id,
@@ -973,13 +976,10 @@ def create_app(
     @app.get("/api/evidence", dependencies=auth)
     async def evidence() -> dict[str, Any]:
         service = daemon.evidence
-        snapshot = service.ledger.snapshot()
+        snapshot = service.snapshot()
         untrusted = service.untrusted
         snapshot["save"].update(
             {
-                "folder": str(service.folder) if service.folder else None,
-                "error": service.error,
-                "reader": service.reader is not None,
                 "declared": bool(service.profile and service.profile.profile.evidence.save_reader),
                 "untrusted": {"profile": untrusted.profile_id, "digest": untrusted.digest} if untrusted else None,
             }
