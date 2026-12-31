@@ -15,7 +15,7 @@ def fold(text: str) -> str:
 
 
 def normalize(text: str) -> str:
-    """Minúsculas, sin tildes ni puntuación. 'Elige una Bendición!' → 'elige una bendicion'."""
+    """Minúsculas, sin tildes ni puntuación. '¡Elige una Opción!' → 'elige una opcion'."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return _SPACES.sub(" ", _NON_WORD.sub(" ", stripped).replace("_", " ")).strip()

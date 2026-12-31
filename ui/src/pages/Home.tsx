@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type Component, type Devices, type SetupCheck, type Status } from "../api";
 import type { Page } from "../App";
 import { CheckRow, useSetupInfo } from "../components/Checks";
+import { GamePicker } from "../components/GamePicker";
 import { GameState } from "../components/GameState";
 import { Preview } from "../components/Preview";
 import { ScreenData } from "../components/ScreenData";
@@ -226,6 +227,9 @@ export function Home({
         }
       />
       {missing.length > 0 && <Missing checks={missing} onNavigate={onNavigate} />}
+      <Card title={t("games.title")}>
+        <GamePicker onChanged={async () => undefined} />
+      </Card>
       <div className="status-grid">
         {CARDS.map(([component, label]) => {
           const event = live.statuses[component];

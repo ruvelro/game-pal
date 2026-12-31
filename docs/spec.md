@@ -395,11 +395,17 @@ La versión 0.1.0 se publicó como versión preliminar el 12 de octubre de 2026,
 | Hito | Contenido |
 | --- | --- |
 | v0.1 · Publicar | Publicar el borrador con notas sobre los avisos de Gatekeeper y SmartScreen; dejar el tar.gz de Linux por debajo de 300 MB |
-| M8 · Acertar | Menos detalles inventados con modelos locales pequeños: más datos exactos en las tablas de los perfiles, evaluación por perfil desde la GUI y pruebas con partidas reales |
-| M9 · Distribuir | Notarización de Apple y Authenticode de Windows, MSIX, Flatpak, actualizador y ventana nativa con pywebview |
-| M10 · Más juegos | Más perfiles incluidos y editor visual de perfiles en la GUI (fase 2) |
-| M11 · Recordar la partida | Historial de partidas, resumen de sesión y exportación en HTML y PNG (fase 2) |
-| M12 · Compartir | Panel remoto desde el móvil u otro equipo de la misma red y catálogo de perfiles por repositorio Git (fase 2) |
+| M8 · Cualquier juego, sin perfil | Juego y perfil como cosas distintas, detección por la biblioteca de Steam, el nombre del juego en los prompts, captura con las preguntas y datos por juego (fase 2) |
+| M9 · Saber de cualquier juego | Descubrimiento de wikis propuesto al jugador, MediaWiki genérico y vocabulario desde la wiki (fase 2) |
+| M10 · Un núcleo sin juegos concretos | Las cuentas propias de un juego pasan a su plugin, tipos de estado declarados por el perfil y más datos exactos en las tablas (fase 2) |
+| M11 · Perfiles desde la GUI y generados | Crear, editar e importar perfiles en la GUI, perfil generado para el juego abierto y más lanzadores (fase 2) |
+| M12 · Perfiles de la comunidad | Catálogo de perfiles por repositorio Git y evaluación por perfil desde la GUI (fase 2) |
+| M13 · Búsqueda web | Buscador enchufable y opcional (fase 2) |
+| M14 · Distribuir | Notarización de Apple y Authenticode de Windows, MSIX, Flatpak, actualizador y ventana nativa con pywebview |
+| M15 · Recordar la partida | Historial de partidas, resumen de sesión y exportación en HTML y PNG |
+| M16 · Remoto | Panel remoto desde el móvil u otro equipo de la misma red |
+
+El detalle de M8 a M13, con sus decisiones y el criterio de terminado de cada hito, está en [fase-2.md](fase-2.md).
 
 ## 11. Riesgos y mitigaciones
 

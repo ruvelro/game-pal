@@ -17,6 +17,9 @@ from gamepal.texts import tr
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 _LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
+# El perfil que se usa con un juego del que no hay perfil propio: sin pantallas, solo lectura y modelo.
+GENERIC_PROFILE_ID = "generic"
+
 Region = Literal["top", "center", "bottom", "left", "right", "any"]
 Output = Literal["overlay", "text", "voice"]
 
@@ -35,7 +38,16 @@ class PlatformPaths(_Model):
     linux: list[str] = Field(default_factory=list)
 
 
+class GameIds(_Model):
+    """El juego en las tiendas, para reconocerlo en la biblioteca sin depender del nombre del ejecutable."""
+
+    steam: list[int] = Field(default_factory=list, description="Ids de la aplicación en Steam")
+    gog: list[str] = Field(default_factory=list, description="Ids del producto en GOG")
+    epic: list[str] = Field(default_factory=list, description="Nombres de la aplicación en Epic Games")
+
+
 class GameInfo(_Model):
+    ids: GameIds = Field(default_factory=GameIds)
     process: list[str] = Field(default_factory=list, description="Nombres del ejecutable, sin ruta")
     window_title: str | None = Field(default=None, description="Subcadena del título de la ventana")
     languages_supported: list[str] = Field(default_factory=lambda: ["en"])
@@ -129,10 +141,53 @@ class VocabularyConfig(_Model):
     )
 
 
+class StateGroup(_Model):
+    """Un grupo del estado de la partida: qué tipos de dato reúne y cómo se enseña cada uno."""
+
+    title: dict[str, str] = Field(min_length=1, description="Título por idioma: { es: Equipo, en: Loadout }")
+    kinds: list[str] = Field(min_length=1, description="Tipos de dato (`kind`) que van en este grupo")
+    format: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Plantilla por idioma. Admite {label}, {subject}, {value} y los detalles del dato por su nombre; "
+            "{detalle>1} solo sale si pasa de 1, y lo que va entre corchetes se omite si le falta algún dato"
+        ),
+    )
+    header: bool = Field(default=False, description="Va en la cabecera (la fecha de la partida) y no en la lista")
+
+
+class StateView(_Model):
+    """Cómo se presenta el estado de la partida. Sin declarar nada, cada dato se enseña con su nombre y su valor."""
+
+    groups: list[StateGroup] = Field(default_factory=list)
+    order: list[str] = Field(
+        default_factory=list, description="Tipos de dato por orden de peso en una decisión; el resto va detrás"
+    )
+    words: dict[str, dict[str, str]] = Field(
+        default_factory=dict, description="Texto por idioma de los ids y valores que emite el guardado"
+    )
+
+
+class OfferKind(_Model):
+    """De qué tipo es lo que el jugador coge de una oferta, según su id."""
+
+    match: str = Field(min_length=1, max_length=120, description="Expresión regular sobre el id")
+    kind: str = Field(min_length=1, max_length=40)
+
+    @field_validator("match")
+    @classmethod
+    def _regex(cls, value: str) -> str:
+        return safe_regex(value) or value
+
+
 class Evidence(_Model):
     save_reader: str | None = Field(default=None, description="Referencia 'plugin:Clase' del lector")
     save_paths: PlatformPaths = Field(
         default_factory=PlatformPaths, description="Carpetas de guardados por sistema; admiten ~ y %VARIABLES%"
+    )
+    state: StateView = Field(default_factory=StateView)
+    offer_kinds: list[OfferKind] = Field(
+        default_factory=list, description="Tipo de lo que se coge de una oferta; si ninguno casa, es «item»"
     )
 
 
@@ -161,12 +216,12 @@ class Knowledge(_Model):
 
 
 class Calendar(_Model):
-    """Calendario del juego, para dar ya calculados los días que quedan de estación."""
+    """Calendario del juego. El núcleo no hace cuentas con él: lo lee el plugin de datos exactos del perfil."""
 
-    seasons: list[str] = Field(default_factory=list, description="Estaciones en orden, con el id del guardado")
+    seasons: list[str] = Field(default_factory=list, description="Periodos del año en orden, con el id del guardado")
     days_per_season: int = Field(default=0, ge=0, le=400)
     events: str | None = Field(
-        default=None, description="Tabla con las fiestas de cada estación (ruta relativa a la carpeta del perfil)"
+        default=None, description="Tabla con las fechas señaladas (ruta relativa a la carpeta del perfil)"
     )
 
 
@@ -181,9 +236,15 @@ class GameProfile(_Model):
     evidence: Evidence = Field(default_factory=Evidence)
     knowledge: Knowledge = Field(default_factory=Knowledge)
     reference: list[str] = Field(
-        default_factory=list, description="Tablas YAML con datos exactos del juego (cultivos, precios…), relativas"
+        default_factory=list, description="Tablas YAML con datos exactos del juego (objetos, precios…), relativas"
     )
     calendar: Calendar = Field(default_factory=Calendar)
+    grounding: str | None = Field(
+        default=None, description="Referencia 'plugin:Clase' de las cuentas propias del juego, ya hechas"
+    )
+    verified: bool = Field(
+        default=True, description="Si el perfil se ha comprobado jugando; si no, se avisa donde se elige"
+    )
     prompts: dict[str, str] = Field(default_factory=dict, description="Rol → fichero Markdown relativo")
 
     @field_validator("id")

@@ -10,6 +10,8 @@ name: Stardew Valley
 version: 1
 description: Simulador de granja de ConcernedApe. Lee el guardado y reconoce profesiones, tiendas, diálogos y el resumen del día.
 game:
+  ids:
+    steam: [413150]
   process: [Stardew Valley, StardewValley, StardewModdingAPI]
   window_title: Stardew Valley
   languages_supported: [en, es, fr, de, it, pt, ja, ko, zh, ru, tr, hu]
@@ -89,6 +91,65 @@ screens:
 
 evidence:
   save_reader: plugin:StardewSaveReader
+  state:
+    order: [item, stat]
+    groups:
+      - title: { es: Fecha, en: Date }
+        kinds: [day]
+        header: true
+        format:
+          es: "{season} {day}[ · año {year}]"
+          en: "{season} {day}[ · year {year}]"
+      - title: { es: Habilidades, en: Skills }
+        kinds: [skill]
+        format:
+          es: "{subject} · nivel {value}"
+          en: "{subject} · level {value}"
+      - title: { es: Amistades, en: Friends }
+        kinds: [friend]
+        format:
+          es: "{label} · {value}"
+          en: "{label} · {value}"
+      - title: { es: Objetos, en: Items }
+        kinds: [item]
+        format:
+          es: "{label}[ ×{Stack>1}]"
+          en: "{label}[ ×{Stack>1}]"
+      - title: { es: Partida, en: Game }
+        kinds: [stat]
+        format:
+          es: "{subject}: {value}[ (mañana: {tomorrow})]"
+          en: "{subject}: {value}[ (tomorrow: {tomorrow})]"
+    words:
+      money: { es: Dinero, en: Money }
+      weather: { es: Tiempo, en: Weather }
+      daily_luck: { es: Suerte del día, en: Daily luck }
+      max_health: { es: Salud máxima, en: Max health }
+      max_stamina: { es: Energía máxima, en: Max energy }
+      deepest_mine: { es: Nivel más hondo de la mina, en: Deepest mine level }
+      house: { es: Mejoras de la casa, en: House upgrades }
+      spouse: { es: pareja, en: spouse }
+      spring: { es: Primavera, en: Spring }
+      summer: { es: Verano, en: Summer }
+      fall: { es: Otoño, en: Fall }
+      winter: { es: Invierno, en: Winter }
+      sunny: { es: soleado, en: sunny }
+      rain: { es: lluvia, en: rain }
+      debris: { es: viento, en: windy }
+      lightning: { es: tormenta, en: storm }
+      festival: { es: festival, en: festival }
+      snow: { es: nieve, en: snow }
+      wedding: { es: boda, en: wedding }
+      unknown: { es: sin saber, en: unknown }
+      good: { es: buena, en: good }
+      bad: { es: mala, en: bad }
+      neutral: { es: normal, en: neutral }
+      farming: { es: Cultivo, en: Farming }
+      mining: { es: Minería, en: Mining }
+      combat: { es: Combate, en: Combat }
+      foraging: { es: Recolección, en: Foraging }
+      fishing: { es: Pesca, en: Fishing }
+      luck: { es: Suerte, en: Luck }
   save_paths:
     windows: ["%APPDATA%/StardewValley/Saves"]
     macos: ["~/.config/StardewValley/Saves"]
@@ -110,7 +171,8 @@ knowledge:
       language: en
 
 # Datos exactos (generados desde la wiki con scripts/stardew_reference.py): el asistente no los recuerda.
-reference: [reference/crops.yaml]
+# Las cuentas del calendario y de los cultivos las hace el plugin con las tablas de reference/.
+grounding: plugin:StardewGrounding
 calendar:
   seasons: [spring, summer, fall, winter]
   days_per_season: 28

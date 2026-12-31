@@ -39,6 +39,22 @@ events:
   egg_festival:
     season: spring
     day: 13
+places:
+  pierre:
+    es: Pierre
+    en: Pierre
+  joja:
+    es: JojaMart
+    en: JojaMart
+  oasis:
+    es: Oasis
+    en: Oasis
+  traveling_cart:
+    es: carrito ambulante
+    en: Traveling Cart
+  egg_festival:
+    es: Festival del Huevo
+    en: Egg Festival
 entries:
 - names:
     en: Ancient Fruit

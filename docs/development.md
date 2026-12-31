@@ -48,7 +48,10 @@ Terminarlo o saltarlo lo marca como hecho; se puede volver a abrir desde Avanzad
 game-pal rellena lo que falte sin tocar lo que el jugador eligió a mano:
 
 - **Modelo local** (solo con un servidor propio, no con el motor de game-pal): si no hay ninguno elegido, prueba el servidor configurado y los puertos de Ollama (11434), LM Studio (1234), llama.cpp (8080) y MLX (8081), y elige el modelo de conversación más capaz que cabe en la mitad de la RAM, sin pasar de 14B. Lo intenta al arrancar y, mientras falte, cada 30 segundos.
-- **Juego**: cada 5 segundos, si el juego del perfil activo no está abierto y sí el de otro perfil, cambia a ese perfil. Se desactiva al elegir un perfil o una ventana a mano (`auto_detect_game`).
+- **Juego**: cada 5 segundos mira qué hay abierto (`gamepal/games.py`). Si el juego en uso no está abierto y sí otro que reconoce con seguridad, cambia a él: primero los que tienen perfil, luego los que ya se confirmaron y los instalados con Steam (`gamepal/launchers/`), que se reconocen por la carpeta desde la que corre el proceso de la ventana (o, con Proton, por el id con el que Steam lo lanzó). Una ventana que solo *parece* un juego (está delante, es grande y no es un navegador ni una herramienta) nunca se elige sola: se propone en la GUI y el jugador la confirma con su nombre. Se desactiva al elegir un perfil o una ventana a mano (`auto_detect_game`).
+- **Juegos sin perfil**: cada uno queda en `games` de la configuración con su nombre, su ventana y su idioma, y `game` dice cuál está en uso (solo cuenta con el perfil genérico). Su conocimiento y su memoria se guardan con el id del juego (`AppConfig.data_key()`), así que no se mezclan con los de otro. `GET /api/games` da el juego en uso, los conocidos y los abiertos; `POST /api/games/select` elige uno y `DELETE /api/games/{id}` lo olvida. Lo guardado con el perfil genérico antes de que existieran los juegos sigue bajo `generic` y se usa cuando no se sabe a qué se juega. Con un juego sin perfil en uso, «Tu juego» ofrece traerlo (`POST /api/games/adopt`): la memoria se suma siempre; el conocimiento solo se mueve si el juego aún no tiene fuentes propias, para no pisar nada.
+- **Wikis de un juego sin perfil** (`gamepal/knowledge/discover.py`, `mediawiki.py`): solo cuando el jugador lo pide, se prueban las direcciones que tendría la wiki del juego en Fandom y wiki.gg (`slugs`) y se le pregunta a cada una si existe (`siteinfo`); de Wikipedia se propone el artículo, como fuente. No se usa ningún buscador ni Wikidata: el `robots.txt` de Wikimedia no deja usar su API al descargador de game-pal, que lo respeta. Las aceptadas quedan en `games.<id>.wikis`; en ellas se buscan fichas (`WikiLookup` con `search=True`, que añade el buscador de la wiki) y sus títulos pasan al vocabulario. `POST /api/games/wikis/discover`, `/api/games/wikis`, `/api/games/wikis/remove` y `/api/games/saves` (rutas de guardado según PCGamingWiki, solo informativas).
+- **Captura con la pregunta** (`generation.look`): con `auto`, en un juego cuyo perfil no reconoce pantallas la captura va con cada pregunta si hay un modelo que ve imágenes; en los demás, solo cuando se pregunta por lo que se ve.
 - **Idiomas**: sin configuración guardada, el del juego y el de las respuestas son el del sistema.
 
 `POST /api/setup/autodetect` lo lanza al momento y `GET /api/providers/local/discover` lista los servidores en marcha con su modelo recomendado.
@@ -84,6 +87,8 @@ uv run python scripts/stardew_reference.py   # regenera las tablas de profiles/s
 ```
 
 Ver «Datos exactos» en [profiles.md](profiles.md).
+
+El núcleo (`gamepal/` y `ui/src/`) no nombra ningún juego: lo propio de cada uno va en su perfil (tablas, cuentas en su plugin, tipos y textos del estado de la partida, tareas de aviso). `tests/test_core_neutral.py` falla si aparece el nombre o el vocabulario de un juego incluido.
 
 ## Calidad
 
@@ -143,7 +148,8 @@ gamepal/
   voice/                 micrófono, detector de voz, Whisper, Piper, frases clave, atajos y mando
   overlay/               proceso del overlay: lógica común y ventana nativa por sistema
   evidence/              decodificadores LZ4 y LuaBins, registro de hechos por rangos y vigilancia del guardado
-  plugins.py             carga de plugins de perfil y confianza por hash
+  plugins.py             carga de plugins de perfil (lector de guardados y cuentas propias) y confianza por hash
+  reference.py           tablas de datos exactos de un perfil, sin saber de qué juego son
   storage.py             apertura de las bases SQLite; una dañada se aparta y se crea otra
   texts.py               textos del servidor en español e inglés según la interfaz que los pide
   memory.py              memoria opcional entre sesiones
@@ -152,7 +158,9 @@ gamepal/
   gui_server/            API REST + WebSocket en loopback con token
   daemon.py, cli.py      orquestación y línea de comandos
   checks.py              comprobaciones de puesta en marcha (game-pal doctor y /api/setup)
-  autodetect.py          elección automática de servidor y modelo local y del perfil del juego abierto
+  autodetect.py          elección automática de servidor y modelo local
+  games.py               qué juego está abierto (con perfil o sin él), nivel de soporte y juegos conocidos
+  launchers/             bibliotecas de los lanzadores (Steam) y de qué carpeta sale el proceso de una ventana
   system.py              idioma del sistema y memoria del equipo
   ui_build.py            compilación de la GUI al arrancar desde el repositorio
 ui/                      GUI en React + TypeScript (Vite)
@@ -175,6 +183,7 @@ tests/
 - Los perfiles se validan con un esquema estricto y sus rutas no pueden salir de su carpeta.
 - Los guardados se leen sin escribirlos nunca, con límites de tamaño y profundidad; los plugins de perfiles de terceros solo se cargan tras confiar en ellos por su hash, y se ejecutan exactamente los bytes comprobados (nunca un `.pyc` que venga con el perfil).
 - Las expresiones regulares de los perfiles se validan al cargarlos y no pueden anidar repeticiones (`(a+)+`).
-- Las fichas de la wiki se buscan al momento solo con los perfiles incluidos; con un perfil añadido por el jugador hay que permitirlo (`knowledge.wiki_lookup: all`), porque esa wiki recibe palabras de la pregunta y de la pantalla.
+- Las fichas de la wiki se buscan al momento solo con los perfiles incluidos y, en un juego sin perfil, en las wikis que el jugador aceptó de los sitios conocidos (`KNOWN_HOSTS`: wiki.gg, fandom.com, wikipedia.org). Con un perfil añadido por el jugador o una wiki de otro sitio hay que permitirlo (`knowledge.wiki_lookup: all`), porque esa wiki recibe palabras de la pregunta y de la pantalla.
+- Buscar wikis o guardados envía el nombre del juego a los sitios donde se busca: solo ocurre cuando el jugador pulsa el botón.
 - El registro guarda tiempos y tamaños, no el texto de las preguntas, las respuestas ni lo que oye el micrófono, salvo con `memory.log_conversations: true` o arrancando con `-v`.
 - Las fuentes de conocimiento solo se descargan de direcciones públicas, también tras redirecciones, y se conecta a la IP que se ha comprobado (con el nombre en `Host` y en el certificado), no al nombre otra vez, respetando el `robots.txt` del sitio de destino; los ficheros subidos se guardan con un nombre saneado dentro de la carpeta del perfil.

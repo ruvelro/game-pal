@@ -2,10 +2,10 @@
   "$defs": {
     "Calendar": {
       "additionalProperties": false,
-      "description": "Calendario del juego, para dar ya calculados los días que quedan de estación.",
+      "description": "Calendario del juego. El núcleo no hace cuentas con él: lo lee el plugin de datos exactos del perfil.",
       "properties": {
         "seasons": {
-          "description": "Estaciones en orden, con el id del guardado",
+          "description": "Periodos del año en orden, con el id del guardado",
           "items": {
             "type": "string"
           },
@@ -29,7 +29,7 @@
             }
           ],
           "default": null,
-          "description": "Tabla con las fiestas de cada estación (ruta relativa a la carpeta del perfil)",
+          "description": "Tabla con las fechas señaladas (ruta relativa a la carpeta del perfil)",
           "title": "Events"
         }
       },
@@ -166,6 +166,17 @@
         "save_paths": {
           "$ref": "#/$defs/PlatformPaths",
           "description": "Carpetas de guardados por sistema; admiten ~ y %VARIABLES%"
+        },
+        "state": {
+          "$ref": "#/$defs/StateView"
+        },
+        "offer_kinds": {
+          "description": "Tipo de lo que se coge de una oferta; si ninguno casa, es «item»",
+          "items": {
+            "$ref": "#/$defs/OfferKind"
+          },
+          "title": "Offer Kinds",
+          "type": "array"
         }
       },
       "title": "Evidence",
@@ -241,9 +252,44 @@
       "title": "FieldRule",
       "type": "object"
     },
+    "GameIds": {
+      "additionalProperties": false,
+      "description": "El juego en las tiendas, para reconocerlo en la biblioteca sin depender del nombre del ejecutable.",
+      "properties": {
+        "steam": {
+          "description": "Ids de la aplicación en Steam",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Steam",
+          "type": "array"
+        },
+        "gog": {
+          "description": "Ids del producto en GOG",
+          "items": {
+            "type": "string"
+          },
+          "title": "Gog",
+          "type": "array"
+        },
+        "epic": {
+          "description": "Nombres de la aplicación en Epic Games",
+          "items": {
+            "type": "string"
+          },
+          "title": "Epic",
+          "type": "array"
+        }
+      },
+      "title": "GameIds",
+      "type": "object"
+    },
     "GameInfo": {
       "additionalProperties": false,
       "properties": {
+        "ids": {
+          "$ref": "#/$defs/GameIds"
+        },
         "process": {
           "description": "Nombres del ejecutable, sin ruta",
           "items": {
@@ -461,6 +507,31 @@
         "anchor"
       ],
       "title": "ListRule",
+      "type": "object"
+    },
+    "OfferKind": {
+      "additionalProperties": false,
+      "description": "De qué tipo es lo que el jugador coge de una oferta, según su id.",
+      "properties": {
+        "match": {
+          "description": "Expresión regular sobre el id",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Match",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "match",
+        "kind"
+      ],
+      "title": "OfferKind",
       "type": "object"
     },
     "PlatformPaths": {
@@ -844,6 +915,84 @@
       "title": "SignalNode",
       "type": "object"
     },
+    "StateGroup": {
+      "additionalProperties": false,
+      "description": "Un grupo del estado de la partida: qué tipos de dato reúne y cómo se enseña cada uno.",
+      "properties": {
+        "title": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Título por idioma: { es: Equipo, en: Loadout }",
+          "minProperties": 1,
+          "title": "Title",
+          "type": "object"
+        },
+        "kinds": {
+          "description": "Tipos de dato (`kind`) que van en este grupo",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Kinds",
+          "type": "array"
+        },
+        "format": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Plantilla por idioma. Admite {label}, {subject}, {value} y los detalles del dato por su nombre; {detalle>1} solo sale si pasa de 1, y lo que va entre corchetes se omite si le falta algún dato",
+          "title": "Format",
+          "type": "object"
+        },
+        "header": {
+          "default": false,
+          "description": "Va en la cabecera (la fecha de la partida) y no en la lista",
+          "title": "Header",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "title",
+        "kinds"
+      ],
+      "title": "StateGroup",
+      "type": "object"
+    },
+    "StateView": {
+      "additionalProperties": false,
+      "description": "Cómo se presenta el estado de la partida. Sin declarar nada, cada dato se enseña con su nombre y su valor.",
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/StateGroup"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "order": {
+          "description": "Tipos de dato por orden de peso en una decisión; el resto va detrás",
+          "items": {
+            "type": "string"
+          },
+          "title": "Order",
+          "type": "array"
+        },
+        "words": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "description": "Texto por idioma de los ids y valores que emite el guardado",
+          "title": "Words",
+          "type": "object"
+        }
+      },
+      "title": "StateView",
+      "type": "object"
+    },
     "TextMatches": {
       "additionalProperties": false,
       "properties": {
@@ -1117,7 +1266,7 @@
       "$ref": "#/$defs/Knowledge"
     },
     "reference": {
-      "description": "Tablas YAML con datos exactos del juego (cultivos, precios…), relativas",
+      "description": "Tablas YAML con datos exactos del juego (objetos, precios…), relativas",
       "items": {
         "type": "string"
       },
@@ -1126,6 +1275,25 @@
     },
     "calendar": {
       "$ref": "#/$defs/Calendar"
+    },
+    "grounding": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Referencia 'plugin:Clase' de las cuentas propias del juego, ya hechas",
+      "title": "Grounding"
+    },
+    "verified": {
+      "default": true,
+      "description": "Si el perfil se ha comprobado jugando; si no, se avisa donde se elige",
+      "title": "Verified",
+      "type": "boolean"
     },
     "prompts": {
       "additionalProperties": {

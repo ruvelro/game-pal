@@ -1,84 +1,60 @@
 import { useEffect, useState } from "react";
-import { api, type EvidenceFact, type EvidenceSnapshot } from "../api";
+import { api, type EvidenceFact, type EvidenceSnapshot, type StateView } from "../api";
 import { Card } from "./ui";
-import { t, type Key } from "../i18n";
+import { t, uiLanguage, type Key } from "../i18n";
 
-// Grupos por tipo de dato, sirvan a un juego o a otro: Hades II trae equipo, bendiciones y arcanas;
-// Stardew Valley, habilidades, amistades y objetos. Un tipo sin grupo no se muestra.
-const GROUPS: Array<[Key, (f: EvidenceFact) => boolean]> = [
-  ["state.loadout", (f) => ["weapon", "aspect", "keepsake", "familiar"].includes(f.kind)],
-  ["state.boons", (f) => ["boon", "hammer"].includes(f.kind)],
-  ["state.arcana", (f) => f.kind === "arcana"],
-  ["state.skills", (f) => f.kind === "skill"],
-  ["state.friends", (f) => f.kind === "friend" && f.value !== "spouse"],
-  ["state.items", (f) => f.kind === "item"],
-  ["state.run", (f) => ["stat", "room"].includes(f.kind)],
-];
+// Este panel no sabe de ningún juego: los grupos, su orden y cómo se escribe cada dato los declara el perfil
+// (evidence.state). Lo que el perfil no agrupa se enseña igual, al final, con su nombre y su valor.
 
-const STAT_KEYS: Record<string, Key> = {
-  health: "state.health",
-  mana: "state.mana",
-  last_stands: "state.last_stands",
-  depth: "state.depth",
-  money: "state.money",
-  weather: "state.weather",
-  daily_luck: "state.daily_luck",
-  max_health: "state.max_health",
-  max_stamina: "state.max_stamina",
-  deepest_mine: "state.deepest_mine",
-  house: "state.house",
-};
-
-/** Un valor conocido traducido (estaciones, tiempo, suerte, habilidades); si no, tal cual. */
-function word(value: unknown): string {
-  const text = String(value ?? "");
-  return t(`state.v.${text}` as Key) ?? text;
+/** El texto en el idioma de la interfaz; si no lo hay, en inglés o en el primero que haya. */
+function local(texts: Record<string, string> | undefined): string {
+  if (!texts) return "";
+  return texts[uiLanguage] ?? texts.en ?? Object.values(texts)[0] ?? "";
 }
 
-function statValue(fact: EvidenceFact): string {
-  const value = fact.value ?? "";
-  const money = /^(\d+)g$/.exec(value);
-  if (money) return `${Number(money[1]).toLocaleString()} g`;
-  const tomorrow = fact.details.tomorrow ? ` (${t("state.tomorrow")}: ${word(fact.details.tomorrow)})` : "";
-  return `${word(value)}${tomorrow}`;
+/** Un id o un valor del guardado con el texto que le da el perfil; si no le da ninguno, tal cual. */
+function word(view: StateView | undefined, value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return local(view?.words[text]) || text;
+}
+
+/**
+ * Rellena la plantilla de un grupo con un dato. Admite {label}, {subject}, {value} y los detalles por su nombre;
+ * {detalle>1} solo sale si pasa de 1, y lo que va entre corchetes se omite si le falta algún dato.
+ */
+export function fill(template: string, fact: EvidenceFact, view: StateView | undefined, names: Record<string, string>): string {
+  const lookup = (name: string): string => {
+    const [key = "", floor] = name.split(">");
+    const raw =
+      key === "label" ? (names[fact.label] ?? fact.label) : key === "subject" ? fact.subject : key === "value" ? fact.value : fact.details[key];
+    if (raw === null || raw === undefined || raw === "") return "";
+    if (floor !== undefined && !(Number(raw) > Number(floor))) return "";
+    return key === "label" ? String(raw) : word(view, raw);
+  };
+  const place = (text: string): [string, boolean] => {
+    let missing = false;
+    const filled = text.replace(/\{([^{}]+)\}/g, (_, name: string) => {
+      const value = lookup(name.trim());
+      if (!value) missing = true;
+      return value;
+    });
+    return [filled, missing];
+  };
+  const optional = template.replace(/\[([^\[\]]*)\]/g, (_, inner: string) => {
+    const [filled, missing] = place(inner);
+    return missing ? "" : filled;
+  });
+  return place(optional)[0].trim();
+}
+
+/** Sin plantilla: el nombre del dato y, si lo tiene, su valor. */
+function plain(fact: EvidenceFact, view: StateView | undefined, names: Record<string, string>): string {
+  const name = local(view?.words[fact.subject]) || names[fact.label] || fact.label;
+  return fact.value ? `${name}: ${word(view, fact.value)}` : name;
 }
 
 function Origin({ origin }: { origin: EvidenceFact["origin"] }) {
   return <span className={`origin o-${origin}`}>{t(`state.origin.${origin}` as Key)}</span>;
-}
-
-function label(fact: EvidenceFact, spouse: string | undefined, names: Record<string, string>): string {
-  switch (fact.kind) {
-    case "stat": {
-      const key = STAT_KEYS[fact.subject] as Key | undefined;
-      const name = key ? t(key) : fact.subject.replaceAll("_", " ");
-      return `${name}: ${statValue(fact)}`;
-    }
-    case "room": {
-      const encounter = fact.details.encounter ? ` · ${fact.details.encounter}` : "";
-      return `${fact.label}${encounter}`;
-    }
-    case "skill":
-      return `${word(fact.subject)} · ${t("state.level")} ${fact.value ?? "?"}`;
-    case "friend":
-      return `${fact.label} · ${fact.value ?? ""}${fact.subject === spouse ? ` · ${t("state.spouse")}` : ""}`;
-    case "item": {
-      const stack = Number(fact.details.Stack ?? 1);
-      const name = names[fact.label] ?? fact.label;
-      return stack > 1 ? `${name} ×${stack}` : name;
-    }
-  }
-  const rarity = fact.details.Rarity ? ` · ${fact.details.Rarity}` : "";
-  const level = fact.details.StackNum && Number(fact.details.StackNum) > 1 ? ` · ${t("state.level")} ${fact.details.StackNum}` : "";
-  return `${fact.label}${rarity}${level}`;
-}
-
-/** «Primavera 18 · año 3», a partir del dato del día del guardado. */
-function dayLabel(fact: EvidenceFact | undefined): string {
-  if (!fact) return "";
-  const { season, day, year } = fact.details;
-  if (season && day) return `${word(season)} ${day}${year ? ` · ${t("state.year")} ${year}` : ""}`;
-  return fact.value ?? fact.label;
 }
 
 /** Hora si el guardado es de hoy; fecha y hora si es de otro día. */
@@ -90,7 +66,7 @@ function savedAt(seconds: number): string {
     : `${t("state.saved.on")} ${date.toLocaleString()}`;
 }
 
-/** El guardado nombra los objetos en inglés: se piden traducidos al idioma del juego. */
+/** El guardado puede nombrar las cosas en otro idioma: se piden traducidas al idioma del juego. */
 function useLocalNames(evidence: EvidenceSnapshot | null): Record<string, string> {
   const [names, setNames] = useState<Record<string, string>>({});
   const items = evidence?.facts.filter((f) => f.kind === "item").map((f) => f.label).join("|") ?? "";
@@ -107,39 +83,50 @@ function useLocalNames(evidence: EvidenceSnapshot | null): Record<string, string
 export function GameState({ evidence }: { evidence: EvidenceSnapshot | null }) {
   const names = useLocalNames(evidence);
   if (!evidence || (!evidence.facts.length && !evidence.offers.length && !evidence.save.declared)) return null;
+  const view = evidence.view;
+  const groups = view?.groups ?? [];
   const summary = evidence.save.summary ?? {};
   const choices = (summary.choices ?? []).filter((c) => c.chosen);
-  const day = dayLabel(evidence.facts.find((f) => f.kind === "day"));
-  const spouse = evidence.facts.find((f) => f.kind === "friend" && f.value === "spouse")?.subject;
-  // «En partida» o «En el hub» solo en los juegos por partidas, que lo indican en el guardado.
+  const show = (fact: EvidenceFact, format: Record<string, string> | undefined): string => {
+    const template = local(format);
+    return (template && fill(template, fact, view, names)) || plain(fact, view, names);
+  };
+  const lists = groups.map((group) => ({
+    title: local(group.title),
+    header: group.header,
+    lines: evidence.facts.filter((f) => group.kinds.includes(f.kind)).map((f) => ({ fact: f, text: show(f, group.format) })),
+  }));
+  const grouped = new Set(groups.flatMap((group) => group.kinds));
+  const rest = evidence.facts.filter((f) => !grouped.has(f.kind)).map((f) => ({ fact: f, text: show(f, undefined) }));
+  if (rest.length) lists.push({ title: groups.length ? t("state.other") : "", header: false, lines: rest });
+  const header = lists.filter((list) => list.header).flatMap((list) => list.lines.map((line) => line.text));
+  // «En partida» o «En el hub» solo si el guardado lo dice.
   const phase = typeof summary.in_run === "boolean" ? t(summary.in_run ? "state.in_run" : "state.in_hub") : "";
   return (
     <Card title={t("state.title")}>
       {(evidence.save.declared || evidence.save.at) && (
         <p className="muted small">
           {evidence.save.at
-            ? [day, phase, savedAt(evidence.save.at)].filter(Boolean).join(" · ")
+            ? [...header, phase, savedAt(evidence.save.at)].filter(Boolean).join(" · ")
             : evidence.save.error || t("state.no_save")}
         </p>
       )}
       <div className="state-groups">
-        {GROUPS.map(([title, filter]) => {
-          const facts = evidence.facts.filter(filter);
-          if (!facts.length) return null;
-          return (
-            <div key={title}>
-              <h3>{t(title)}</h3>
+        {lists
+          .filter((list) => !list.header && list.lines.length > 0)
+          .map((list) => (
+            <div key={list.title}>
+              {list.title && <h3>{list.title}</h3>}
               <ul className="facts">
-                {facts.map((fact) => (
+                {list.lines.map(({ fact, text }) => (
                   <li key={fact.key}>
-                    <span>{label(fact, spouse, names)}</span>
+                    <span>{text}</span>
                     <Origin origin={fact.origin} />
                   </li>
                 ))}
               </ul>
             </div>
-          );
-        })}
+          ))}
       </div>
       {evidence.offers.length > 0 && (
         <p className="small">

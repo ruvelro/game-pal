@@ -28,7 +28,6 @@ log = logging.getLogger(__name__)
 UNREADABLE_RETRIES = 5
 
 POLL_S = 2.0
-LABEL_SETS = ("boons", "keepsakes", "weapons", "gods", "bosses", "knowledge")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 # Una pregunta no es una declaración: «¿cojo X?», «qué tal X», «should I take X».
 _QUESTION_START = re.compile(
@@ -39,7 +38,7 @@ _NEGATION = re.compile(r"\b(no|not|never|nunca|sin)\b")
 
 
 def pretty(identifier: str) -> str:
-    """«ApolloWeaponBoon» → «Apollo Weapon Boon», para ids que no están en el vocabulario."""
+    """«IronSwordUpgrade» → «Iron Sword Upgrade», para ids que no están en el vocabulario."""
     return _CAMEL.sub(" ", identifier.replace("_", " ")).strip()
 
 
@@ -69,7 +68,7 @@ class EvidenceService:
 
     async def open(self, loaded: LoadedProfile | None) -> None:
         await self.close()
-        self.ledger = Ledger()
+        self.ledger = Ledger(loaded.profile.evidence.state.order if loaded is not None else None)
         self.profile, self.reader, self.folder = loaded, None, None
         self.error, self.untrusted, self._stamp = "", None, None
         self._tasks.append(asyncio.create_task(self._listen(), name="evidence"))
@@ -99,19 +98,25 @@ class EvidenceService:
     def _status(self, state: str, detail: str) -> None:
         self._bus.publish(StatusChanged(component="save", state=state, detail=detail))  # type: ignore[arg-type]
 
-    def _publish(self) -> None:
+    def snapshot(self) -> dict[str, Any]:
+        """El estado de la partida con lo que hace falta para enseñarlo: el guardado y la vista del perfil."""
         snapshot = self.ledger.snapshot()
         snapshot["save"]["folder"] = str(self.folder) if self.folder else None
         snapshot["save"]["error"] = self.error
         snapshot["save"]["reader"] = bool(self.reader)
-        self._bus.publish(EvidenceChanged(snapshot=snapshot))
+        if self.profile is not None:
+            snapshot["view"] = self.profile.profile.evidence.state.model_dump(exclude={"order"})
+        return snapshot
+
+    def _publish(self) -> None:
+        self._bus.publish(EvidenceChanged(snapshot=self.snapshot()))
 
     # Nombres --------------------------------------------------------------------------------
 
     def label(self, identifier: str) -> str:
         vocabulary = self._vocabulary()
         language = self._config().output_language
-        for set_name in LABEL_SETS:
+        for set_name in vocabulary.sets():
             entry = vocabulary.get(set_name, identifier)
             if entry is not None:
                 return entry.display(language)
@@ -269,7 +274,7 @@ class EvidenceService:
         if len(mentioned) != 1:
             return None  # ninguna o varias: mejor no adivinar
         offer = mentioned[0]
-        kind = "boon" if offer.subject.endswith("Boon") else "item"
+        kind = self._offer_kind(offer.subject)
         fact = Fact(f"{kind}:{offer.subject}", kind, offer.subject, offer.label, Rank.PLAYER,
                     details=dict(offer.details), evidence=text[:200])  # fmt: skip
         if self.ledger.add(fact):
@@ -277,9 +282,18 @@ class EvidenceService:
             return fact
         return None
 
+    def _offer_kind(self, subject: str) -> str:
+        """El tipo de lo que se coge de una oferta, según las reglas del perfil."""
+        rules = self.profile.profile.evidence.offer_kinds if self.profile is not None else []
+        return next((rule.kind for rule in rules if re.search(rule.match, subject)), "item")
+
     def _mentions(self, normalized_text: str, offer: Fact) -> bool:
         label = normalize(offer.label)
         if label and f" {label} " in f" {normalized_text} ":
             return True
         vocabulary = self._vocabulary()
-        return any(m.entry.id == offer.subject for m in vocabulary.find("boons", normalized_text))
+        return any(
+            match.entry.id == offer.subject
+            for set_name in vocabulary.sets()
+            for match in vocabulary.find(set_name, normalized_text)
+        )

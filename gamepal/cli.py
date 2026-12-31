@@ -184,9 +184,10 @@ async def _serve(
     from gamepal import permissions
     from gamepal.daemon import Daemon
     from gamepal.gui_server import create_app
+    from gamepal.launchers import Library
     from gamepal.security import new_token
 
-    daemon = Daemon(paths, permissions=permissions.request)
+    daemon = Daemon(paths, permissions=permissions.request, library=Library())
     port = _free_port(daemon.config.gui.port)
     token = new_token()
     vite: subprocess.Popen[bytes] | None = None

@@ -8,6 +8,7 @@ nombres que se ven existen como página; luego se descarga solo esa ficha, en el
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import re
 from dataclasses import dataclass
@@ -30,6 +31,9 @@ MAX_PAGES = 2
 MAX_INDEX_REQUESTS = 20
 FUZZY_MIN_SIMILARITY = 0.88
 FUZZY_MIN_CHARS = 8
+# Buscador de la wiki, cuando ningún nombre es el título de una página: pocos nombres y solo títulos que los contienen.
+MAX_SEARCHES = 3
+SEARCH_MIN_CHARS = 4
 MAX_PAGE_CHARS = 1800
 RATE_PER_HOST = 4.0
 
@@ -77,9 +81,12 @@ def candidates(*groups: list[str]) -> list[str]:
 class WikiLookup:
     """Busca fichas en las wikis del perfil, primero en la del idioma del juego."""
 
-    def __init__(self, wikis: list[tuple[str, str]], fetcher: Fetcher | None = None) -> None:
-        # (idioma, dirección de api.php). Solo https: la dirección viene del perfil.
+    def __init__(self, wikis: list[tuple[str, str]], fetcher: Fetcher | None = None, *, search: bool = False) -> None:
+        # (idioma, dirección de api.php). Solo https: la dirección viene del perfil o de una wiki aceptada.
         self._wikis = [(language, validate_remote_endpoint(api)) for language, api in wikis]
+        # Con `search`, lo que no es título de ninguna página se busca además con el buscador de la wiki.
+        self._search = search
+        self._searched: dict[tuple[str, str], str | None] = {}
         self._fetcher = fetcher or Fetcher(rate_per_host=RATE_PER_HOST)
         # Lo ya preguntado: título → página, o None si no existe. Las fichas no cambian durante la partida.
         self._titles: dict[tuple[str, str], tuple[str, str] | None] = {}
@@ -90,6 +97,11 @@ class WikiLookup:
         self._indexing: dict[str, asyncio.Task[dict[str, str]]] = {}
 
     async def aclose(self) -> None:
+        # Un índice de títulos a medio cargar no debe seguir pidiendo páginas con la conexión ya cerrada.
+        pending, self._indexing = list(self._indexing.values()), {}
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
         await self._fetcher.aclose()
 
     def _order(self, language: str) -> list[tuple[str, str]]:
@@ -118,7 +130,17 @@ class WikiLookup:
             for name in sorted(names, key=len, reverse=True):
                 title = self._fuzzy(api, name)
                 if title is not None and all(title != other[2] for other in chosen):
-                    chosen.append((api, lang, title, self._url(api, title)))
+                    chosen.append((api, lang, title, await self._address(api, title)))
+                if len(chosen) >= MAX_PAGES:
+                    break
+        if not chosen and self._search and wikis:
+            # Ningún nombre es el título de una página: se pregunta al buscador de la wiki por los más largos.
+            lang, api = wikis[0]
+            asked = sorted((n for n in names if len(_key(n)) >= SEARCH_MIN_CHARS), key=len, reverse=True)
+            titles = await asyncio.gather(*(self._find_title(api, name) for name in asked[:MAX_SEARCHES]))
+            for title in titles:
+                if title is not None and all(title != other[2] for other in chosen):
+                    chosen.append((api, lang, title, await self._address(api, title)))
                 if len(chosen) >= MAX_PAGES:
                     break
         pages = await asyncio.gather(*(self._page(api, lang, title, url) for api, lang, title, url in chosen))
@@ -165,6 +187,11 @@ class WikiLookup:
         if wikis:
             await self._title_index(wikis[0][1])
 
+    async def titles(self, language: str) -> list[str]:
+        """Los títulos de la wiki del idioma del juego (los primeros miles): son los nombres de sus cosas."""
+        wikis = self._order(language)
+        return list((await self._title_index(wikis[0][1])).values()) if wikis else []
+
     async def _title_index(self, api: str) -> dict[str, str]:
         if api in self._index:
             return self._index[api]
@@ -199,6 +226,8 @@ class WikiLookup:
         if index is None:
             if api not in self._indexing:
                 self._indexing[api] = asyncio.create_task(self._load_titles(api))
+                # Nadie espera esta carga: si falla, se anota y se reintenta en la siguiente búsqueda.
+                self._indexing[api].add_done_callback(functools.partial(self._indexed, api))
             return None
         key = _key(name)
         if len(key) < FUZZY_MIN_CHARS:
@@ -208,9 +237,47 @@ class WikiLookup:
         )
         return index[match[0]] if match else None
 
+    def _indexed(self, api: str, task: asyncio.Task[dict[str, str]]) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is None:
+            self._index.setdefault(api, task.result())
+        elif self._indexing.get(api) is task:
+            log.info("No se pudo cargar el índice de %s: %s", api, error)
+            del self._indexing[api]
+
     @staticmethod
     def _url(api: str, title: str) -> str:
-        return api.split("/mediawiki/")[0] + "/" + quote(title.replace(" ", "_"))
+        """La dirección de una página cuando la wiki no la ha dicho: la forma más habitual según dónde está la API."""
+        name = quote(title.replace(" ", "_"))
+        if "/mediawiki/" in api:
+            return api.split("/mediawiki/")[0] + "/" + name
+        return api.removesuffix("/w/api.php").removesuffix("/api.php") + "/wiki/" + name
+
+    async def _address(self, api: str, title: str) -> str:
+        """La dirección de una página según la propia wiki: cada una monta las suyas a su manera."""
+        known = (await self._existing(api, [title])).get(title)
+        return known[1] if known and known[1] else self._url(api, title)
+
+    async def _find_title(self, api: str, name: str) -> str | None:
+        """El título que el buscador de la wiki da para un nombre, si de verdad lo contiene."""
+        if (api, name) not in self._searched:
+            params = {"action": "query", "list": "search", "srsearch": name, "srnamespace": "0", "srlimit": "3",
+                      "format": "json", "formatversion": "2"}  # fmt: skip
+            try:
+                data = await self._fetcher.get_json(f"{api}?{urlencode(params)}")
+            except FetchError as exc:
+                log.info("El buscador de %s no respondió: %s", api, exc)
+                return None
+            hits = (data.get("query", {}) if isinstance(data, dict) else {}).get("search", [])
+            # El buscador también encuentra páginas que solo mencionan el nombre: su ficha lo lleva en el título.
+            wanted = [word for word in normalize(name).split() if len(word) >= SEARCH_MIN_CHARS]
+            titles = [str(h.get("title", "")) for h in hits if isinstance(h, dict)]
+            self._searched[(api, name)] = next(
+                (t for t in titles if wanted and all(word in normalize(t) for word in wanted)), None
+            )
+        return self._searched[(api, name)]
 
     def _known(self, names: list[str], language: str) -> dict[str, str]:
         return {n: local for n in names if (local := self._translations.get((language, n)))}

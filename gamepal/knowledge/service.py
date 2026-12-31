@@ -69,6 +69,8 @@ class KnowledgeService:
         self._provider = provider
         self._fetcher_factory = fetcher_factory or (lambda rate: Fetcher(rate_per_host=rate))
         self.profile: LoadedProfile | None = None
+        # Bajo qué nombre se guarda: el perfil o, en un juego sin perfil, el juego.
+        self.key: str = ""
         self.store: KnowledgeStore | None = None
         self._queue: asyncio.Queue[int] = asyncio.Queue()
         self._queued: set[int] = set()
@@ -80,12 +82,13 @@ class KnowledgeService:
 
     # Ciclo de vida ---------------------------------------------------------------------------
 
-    async def open(self, loaded: LoadedProfile | None) -> None:
+    async def open(self, loaded: LoadedProfile | None, key: str | None = None) -> None:
         await self.close()
         self.profile = loaded
         if loaded is None:
             return
-        self.store = KnowledgeStore(self._root / f"{loaded.profile.id}.sqlite")
+        self.key = key or loaded.profile.id
+        self.store = KnowledgeStore(self._root / f"{self.key}.sqlite")
         self._sync_profile_sources(loaded)
         self._worker = asyncio.create_task(self._work(), name="knowledge")
         # Una descarga que quedó a medias (game-pal se cerró) se retoma, en vez de quedarse «en curso».
@@ -94,6 +97,45 @@ class KnowledgeService:
                 self.store.set_status(source.id, "pending")
                 self.enqueue(source.id)
         self._scheduler = asyncio.create_task(self._schedule(), name="knowledge-refresh")
+
+    def stored(self, key: str) -> int:
+        """Cuántas fuentes añadidas por el jugador hay guardadas bajo otra clave, sin dejarla abierta."""
+        path = self._root / f"{key}.sqlite"
+        if key == self.key or not path.is_file():
+            return 0
+        store = KnowledgeStore(path)
+        try:
+            return sum(1 for source in store.sources() if source.origin != "profile")
+        finally:
+            store.close()
+
+    async def adopt(self, old: str) -> bool:
+        """Trae a la clave abierta el conocimiento guardado bajo `old`: el índice entero y sus ficheros.
+
+        Solo si aquí aún no hay nada que perder (ninguna fuente del jugador); si lo hay, no toca nada y devuelve False.
+        """
+        loaded, key, store = self.profile, self.key, self.store
+        source = self._root / f"{old}.sqlite"
+        if loaded is None or store is None or key == old or not source.is_file():
+            return False
+        if any(s.origin != "profile" for s in store.sources()):
+            return False
+        await self.close()
+        target = self._root / f"{key}.sqlite"
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            target.with_name(target.name + suffix).unlink(missing_ok=True)
+            part = source.with_name(source.name + suffix)
+            if part.exists():
+                part.replace(target.with_name(target.name + suffix))
+        files, mine = self._root / "files" / old, self._root / "files" / key
+        if files.is_dir():
+            mine.mkdir(parents=True, exist_ok=True)
+            for item in files.iterdir():
+                item.replace(mine / item.name)
+            with contextlib.suppress(OSError):
+                files.rmdir()
+        await self.open(loaded, key)
+        return True
 
     async def close(self) -> None:
         for task in (self._worker, self._scheduler):
@@ -161,7 +203,7 @@ class KnowledgeService:
             )
         if len(data) > MAX_FILE_BYTES:
             raise KnowledgeError(tr("El fichero supera los 50 MB", "The file is larger than 50 MB"))
-        folder = self._root / "files" / self.profile.profile.id
+        folder = self._root / "files" / self.key
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
         path.write_bytes(data)
@@ -182,9 +224,7 @@ class KnowledgeService:
                 )
             )
         if source.kind == "file" and self.profile is not None:
-            (self._root / "files" / self.profile.profile.id / source.location.removeprefix("file:")).unlink(
-                missing_ok=True
-            )
+            (self._root / "files" / self.key / source.location.removeprefix("file:")).unlink(missing_ok=True)
         store.remove_source(source_id)
 
     def enqueue(self, source_id: int) -> None:
@@ -210,7 +250,7 @@ class KnowledgeService:
         assert self.profile is not None
         self._bus.publish(
             KnowledgeProgress(
-                profile=self.profile.profile.id, source_id=source.id, location=source.location,
+                profile=self.key, source_id=source.id, location=source.location,
                 state=state, pages=pages, message=message,  # type: ignore[arg-type]
             )
         )  # fmt: skip
@@ -320,7 +360,7 @@ class KnowledgeService:
     async def _ingest_file(self, source: Source) -> int:
         assert self.profile is not None
         name = source.location.removeprefix("file:")
-        path = self._root / "files" / self.profile.profile.id / name
+        path = self._root / "files" / self.key / name
         if not path.is_file():
             raise KnowledgeError(tr(f"Ya no existe el fichero {name}", f"The file {name} no longer exists"))
         data = path.read_bytes()

@@ -304,6 +304,13 @@ function GenerationCard({
         </span>
       </label>
       {status && <p className="muted small">{status}</p>}
+      <Field label={t("gen.look")} hint={t("gen.look.hint")}>
+        <select value={generation.look} onChange={(e) => update({ look: e.target.value as typeof generation.look })}>
+          <option value="auto">{t("gen.look.auto")}</option>
+          <option value="always">{t("gen.look.always")}</option>
+          <option value="asked">{t("gen.look.asked")}</option>
+        </select>
+      </Field>
       <Advanced>
         <Field label={t("gen.budget")} hint={t("gen.budget.hint")}>
           <select

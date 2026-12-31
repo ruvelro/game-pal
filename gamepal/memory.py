@@ -162,6 +162,34 @@ class MemoryStore:
             self._db.execute("DELETE FROM sessions WHERE profile = ?", (profile,))
             self._db.execute("DELETE FROM lessons WHERE profile = ?", (profile,))
 
+    def counts(self, profile: str) -> dict[str, int]:
+        """Cuántas sesiones con conversación y cuántas preferencias hay guardadas bajo una clave."""
+        with self._lock:
+            row = self._db.execute(
+                """SELECT (SELECT COUNT(*) FROM sessions s WHERE s.profile = :p
+                           AND (s.summary IS NOT NULL OR EXISTS (SELECT 1 FROM turns t WHERE t.session_id = s.id)))
+                          AS sessions,
+                          (SELECT COUNT(*) FROM lessons WHERE profile = :p) AS lessons""",
+                {"p": profile},
+            ).fetchone()
+        return {"sessions": row["sessions"], "lessons": row["lessons"]}
+
+    def reassign(self, old: str, new: str) -> None:
+        """Pasa a `new` todo lo guardado bajo `old`; las sesiones vacías de `old` se borran."""
+        with self._lock:
+            self._db.execute(
+                """DELETE FROM sessions WHERE profile = ? AND summary IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id)""",
+                (old,),
+            )
+            self._db.execute("UPDATE sessions SET profile = ? WHERE profile = ?", (new, old))
+            self._db.execute("UPDATE lessons SET profile = ? WHERE profile = ?", (new, old))
+            self._db.execute(
+                """DELETE FROM lessons WHERE profile = ? AND id NOT IN
+                   (SELECT id FROM lessons WHERE profile = ? ORDER BY created_at DESC LIMIT ?)""",
+                (new, new, MAX_LESSONS),
+            )
+
     def export(self, profile: str) -> dict[str, Any]:
         sessions = self.sessions(profile, limit=10_000)
         for session in sessions:

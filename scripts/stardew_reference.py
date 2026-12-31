@@ -53,6 +53,14 @@ KEYWORDS = {
     "en": ["plant", "sow", "crop", "harvest", "seed", "grow", "ripen", "farm"],
 }  # fmt: skip
 FESTIVALS = {"egg_festival": "Egg Festival"}
+# Cómo se llama cada tienda al dar los precios: va en la tabla, no en el código de game-pal.
+PLACES = {
+    "pierre": {"es": "Pierre", "en": "Pierre"},
+    "joja": {"es": "JojaMart", "en": "JojaMart"},
+    "oasis": {"es": "Oasis", "en": "Oasis"},
+    "traveling_cart": {"es": "carrito ambulante", "en": "Traveling Cart"},
+    "egg_festival": {"es": "Festival del Huevo", "en": "Egg Festival"},
+}
 OUT_DIR = Path(__file__).resolve().parent.parent / "profiles" / "stardew-valley" / "reference"
 HEADER = (
     "# Generado con scripts/stardew_reference.py desde la wiki oficial. No lo edites a mano: vuelve a\n"
@@ -274,6 +282,7 @@ def main() -> int:
         "generated": date.today().isoformat(),
         "keywords": KEYWORDS,
         "events": events,
+        "places": PLACES,
         "entries": crops,
     }
     print(f"{len(crops)} cultivos en {write('crops.yaml', document)}")
