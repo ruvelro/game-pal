@@ -13,6 +13,7 @@ from typing import Protocol
 
 from gamepal.overlay.client import OverlayClient
 from gamepal.overlay.model import ChatView, Rect, View
+from gamepal.texts import set_interface, tr
 
 log = logging.getLogger("gamepal.overlay")
 
@@ -83,16 +84,29 @@ def watch_parent(pid: int, interval: float = PARENT_CHECK_S) -> None:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s overlay %(levelname)s: %(message)s")
+    # game-pal muestra al jugador la última línea que escribe el overlay: va en el idioma de su interfaz.
+    wanted = os.environ.get("GAMEPAL_LANGUAGE", "")
+    if wanted in ("es", "en"):
+        set_interface("es" if wanted == "es" else "en")
     http_url = os.environ.get("GAMEPAL_HTTP", "")
     ws_url = os.environ.get("GAMEPAL_WS", "")
     token = os.environ.pop("GAMEPAL_TOKEN", "")
     if not (http_url and ws_url and token):
-        print("El overlay lo arranca game-pal; no se ejecuta a mano.", file=sys.stderr)
+        print(
+            tr(
+                "El overlay lo arranca game-pal; no se ejecuta a mano.",
+                "game-pal starts the overlay; do not run it by hand.",
+            ),
+            file=sys.stderr,
+        )
         return 2
     try:
         backend = create_backend()
     except Exception as exc:
-        print(f"Overlay no disponible en este sistema: {exc}", file=sys.stderr)
+        print(
+            tr(f"Overlay no disponible en este sistema: {exc}", f"The overlay is not available on this system: {exc}"),
+            file=sys.stderr,
+        )
         return 3
     try:
         screen = backend.screen()

@@ -13,6 +13,7 @@ from ctypes import wintypes
 from typing import Any
 
 from gamepal.overlay.model import ChatView, Rect, View
+from gamepal.texts import tr
 
 if sys.platform != "win32":  # pragma: no cover
     raise ImportError("Este módulo solo funciona en Windows")
@@ -207,7 +208,7 @@ class WindowsOverlay:
         self._hwnd = user32.CreateWindowExW(ex, self._class, "game-pal", WS_POPUP, 0, 0, 400, 100, None,
                                             None, instance, None)  # fmt: skip
         if not self._hwnd:
-            raise OSError("No se pudo crear la ventana del overlay")
+            raise OSError(tr("No se pudo crear la ventana del overlay", "Could not create the overlay window"))
         user32.SetWindowDisplayAffinity(self._hwnd, WDA_EXCLUDEFROMCAPTURE)
         self._fonts: dict[tuple[int, bool], Any] = {}
         self._background = gdi32.CreateSolidBrush(_rgb(8, 26, 30))
@@ -313,7 +314,7 @@ class WindowsOverlay:
         self._chat = user32.CreateWindowExW(ex, f"{self._class}Chat", "game-pal", WS_POPUP, 0, 0, 560, 480, None, None,
                                             instance, None)  # fmt: skip
         if not self._chat:
-            raise OSError("No se pudo crear la ventana del chat")
+            raise OSError(tr("No se pudo crear la ventana del chat", "Could not create the chat window"))
         user32.SetWindowDisplayAffinity(self._chat, WDA_EXCLUDEFROMCAPTURE)
 
         def child(kind: str, style: int) -> Any:

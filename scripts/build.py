@@ -189,7 +189,8 @@ def checksums(files: list[Path]) -> Path:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         lines.append(f"{digest}  {path.name}")
     out = RELEASE / f"SHA256SUMS-{sys.platform}-{arch()}.txt"
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # Siempre con «\n»: con los finales de línea de Windows, `shasum -c` de macOS no encuentra los ficheros.
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return out
 
 

@@ -160,3 +160,39 @@ async def test_download_errors_come_in_english() -> None:
             await fetcher.get_json("https://wiki.example/a")
     finally:
         await fetcher.aclose()
+
+
+@pytest.mark.parametrize(
+    ("wanted", "expected"),
+    [("en", "game-pal starts the overlay"), ("es", "El overlay lo arranca game-pal")],
+)
+def test_the_overlay_explains_itself_in_the_interface_language(
+    wanted: str, expected: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from gamepal.overlay.__main__ import main
+
+    # El overlay es otro proceso: el idioma de la interfaz le llega por el entorno.
+    monkeypatch.setattr(texts, "_interface", None)
+    monkeypatch.setenv("GAMEPAL_LANGUAGE", wanted)
+    for name in ("GAMEPAL_HTTP", "GAMEPAL_WS", "GAMEPAL_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    assert main() == 2
+    assert expected in capsys.readouterr().err
+
+
+async def test_the_overlay_status_comes_in_english(monkeypatch: pytest.MonkeyPatch) -> None:
+    from gamepal.bus import EventBus
+    from gamepal.events import StatusChanged
+    from gamepal.overlay.process import OverlayProcess
+
+    bus = EventBus()
+    seen: list[str] = []
+
+    def publish(event: object) -> None:
+        if isinstance(event, StatusChanged):
+            seen.append(event.detail)
+
+    monkeypatch.setattr(bus, "publish", publish)
+    with texts.using("en"):
+        await OverlayProcess(bus, 1, "token").stop()
+    assert seen == ["Overlay off"]
